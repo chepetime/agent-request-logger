@@ -41,6 +41,11 @@ it.each([
     'assistant: [call shell {"cmd":"ls"}]',
   ],
   [{ type: "function_call_output", output: "file.txt" }, "tool: [output file.txt]"],
+  [
+    { type: "custom_tool_call", name: "apply_patch", input: "*** Begin Patch" },
+    "assistant: [call apply_patch *** Begin Patch]",
+  ],
+  [{ type: "custom_tool_call_output", output: "Done!" }, "tool: [output Done!]"],
   [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }, "user: hi"],
   [null, "item: "],
 ])("describes %j", (message, line) => {

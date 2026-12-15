@@ -54,6 +54,29 @@ it("handles Responses API streaming and completed JSON", () => {
   ).toContain("complete");
 });
 
+it("shows Responses API custom tool calls, streamed or complete", () => {
+  const call = { type: "custom_tool_call", id: "ctc_1", name: "apply_patch", input: "" };
+  const streamed = responseSummary(
+    [
+      { type: "response.output_item.added", item: call },
+      { type: "response.custom_tool_call_input.delta", item_id: "ctc_1", delta: "*** Begin" },
+      { type: "response.custom_tool_call_input.delta", item_id: "ctc_1", delta: " Patch" },
+    ]
+      .map(event)
+      .join(""),
+    "openai",
+  );
+  const complete = responseSummary(
+    JSON.stringify({ output: [{ ...call, input: "*** Begin Patch" }] }),
+    "openai",
+  );
+  for (const output of [streamed, complete]) {
+    expect(output).toContain("### Tool calls");
+    expect(output).toContain('"name": "apply_patch"');
+    expect(output).toContain("*** Begin Patch");
+  }
+});
+
 it("assembles Anthropic reasoning and tool arguments", () => {
   const output = responseSummary(
     [

@@ -132,13 +132,16 @@ function appendAnthropic(result: Conversation, event: any): void {
 function appendOpenAI(result: Conversation, event: any, streaming: boolean): void {
   if (event.type === "response.output_text.delta") result.text += event.delta ?? "";
   if (event.type === "response.reasoning_summary_text.delta") result.reasoning += event.delta ?? "";
-  if (event.type === "response.output_item.added" && event.item?.type === "function_call") {
+  if (event.type === "response.output_item.added" && isToolCall(event.item)) {
     result.tools.set(event.item.id, {
       name: event.item.name,
-      arguments: event.item.arguments ?? "",
+      arguments: event.item.arguments ?? event.item.input ?? "",
     });
   }
-  if (event.type === "response.function_call_arguments.delta") {
+  if (
+    event.type === "response.function_call_arguments.delta" ||
+    event.type === "response.custom_tool_call_input.delta"
+  ) {
     const tool = result.tools.get(event.item_id);
     if (tool) tool.arguments += event.delta ?? "";
   }
@@ -178,8 +181,13 @@ function appendCompletedOutput(result: Conversation, output: unknown): void {
     for (const content of array(item?.content)) {
       if (content?.type === "output_text") result.text += content.text ?? "";
     }
-    if (item?.type === "function_call") {
-      result.tools.set(item.id, { name: item.name, arguments: item.arguments });
+    if (isToolCall(item)) {
+      result.tools.set(item.id, { name: item.name, arguments: item.arguments ?? item.input });
     }
   }
+}
+
+// Custom tools (Codex's apply_patch) send free-form `input` instead of JSON `arguments`.
+function isToolCall(item: any): boolean {
+  return item?.type === "function_call" || item?.type === "custom_tool_call";
 }
