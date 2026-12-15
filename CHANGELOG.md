@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Codex `apply_patch` calls, which use the Responses API's free-form custom
+  tools, now appear under Tool calls in captures and as calls in the review
+  file. Before, the call and its output were dropped.
+
 ## [0.2.2] - 2026-11-26
 
 ### Added

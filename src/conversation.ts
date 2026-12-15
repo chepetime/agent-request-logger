@@ -97,10 +97,10 @@ export function describeMessage(message: unknown): string {
   const item = record(message);
   let role = text(item.role ?? item.type) || "item";
   let body: string;
-  if (item.type === "function_call") {
+  if (item.type === "function_call" || item.type === "custom_tool_call") {
     role = "assistant";
-    body = `[call ${text(item.name)} ${describeText(text(item.arguments))}]`;
-  } else if (item.type === "function_call_output") {
+    body = `[call ${text(item.name)} ${describeText(text(item.arguments ?? item.input))}]`;
+  } else if (item.type === "function_call_output" || item.type === "custom_tool_call_output") {
     role = "tool";
     body = `[output ${describeContent(item.output)}]`;
   } else if (item.type === "reasoning") {
