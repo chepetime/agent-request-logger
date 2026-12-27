@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+### Added
+
+- A JSON summary next to each capture, for programs: model, status, stop
+  reason, tool calls, token counts with cached input, and a hash and size for
+  the system prompt, each tool, and each message. It has the same shape for
+  Anthropic and OpenAI requests, holds no body text, and is written last. See
+  [summary file](docs/summary-schema.md).
+
 ## [0.2.2] - 2026-11-26
 
 ### Added
@@ -88,7 +98,8 @@ All notable changes to this project are documented here. The format follows
 - First release: local logging proxy for Claude Code, Codex, GitHub Copilot
   CLI, OpenCode, and Pi, with Markdown captures and raw body files.
 
-[Unreleased]: https://github.com/chepetime/agent-request-logger/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/chepetime/agent-request-logger/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/chepetime/agent-request-logger/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/chepetime/agent-request-logger/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/chepetime/agent-request-logger/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/chepetime/agent-request-logger/compare/v0.1.1...v0.2.0

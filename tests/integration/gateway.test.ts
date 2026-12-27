@@ -30,7 +30,7 @@ async function listen(server: http.Server): Promise<string> {
   await once(server, "listening");
   return `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
 }
-it("forwards gzip bytes and credentials, streams before completion, then writes all three files", async () => {
+it("forwards gzip bytes and credentials, streams before completion, then writes all files", async () => {
   scratch = await fs.mkdtemp(path.join(os.tmpdir(), "logger-gateway-"));
   let finish!: () => void;
   const finishSignal = new Promise<void>((resolve) => {
@@ -94,7 +94,17 @@ it("forwards gzip bytes and credentials, streams before completion, then writes 
   expect(markdown).not.toContain("Bearer secret");
   expect(markdown).toContain("[REDACTED]");
   expect(await fs.readFile(file.replace(/\.md$/, ".request.txt"))).toEqual(payload);
-  expect(await fs.readdir(scratch)).toHaveLength(3);
+  const summaryFile = file.replace(/\.md$/, ".json");
+  const summary = await fs.readFile(summaryFile, "utf8");
+  expect(JSON.parse(summary)).toMatchObject({
+    model: "test",
+    provider: "127.0.0.1",
+    path: "/prefix/v1/responses",
+    files: { request: { encoding: "gzip", bytes: payload.length }, markdown: path.basename(file) },
+  });
+  expect(summary).not.toMatch(/sensitive body|Bearer secret|trace=1/);
+  expect((await fs.stat(summaryFile)).mode & 0o777).toBe(0o600);
+  expect(await fs.readdir(scratch)).toHaveLength(4);
   expect(errors).toEqual([]);
 });
 it("returns an HTTP error when the upstream is unavailable", async () => {

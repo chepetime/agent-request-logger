@@ -23,6 +23,9 @@ flowchart TD
   review --> decoder
   gateway --> capture[capture.ts]
   capture --> decoder[response-decoder.ts]
+  capture --> summary[summary.ts]
+  summary --> conversation
+  summary --> decoder
   cli --> errors[errors.ts]
   main --> errors
   gateway --> errors
@@ -41,7 +44,8 @@ flowchart TD
 | `src/gateway.ts`              | HTTP forwarding, stream lifecycle, bounded body copies, capture scheduling.     |
 | `src/review.ts`               | The session review index: per-request summaries, prompt deduplication, framing. |
 | `src/conversation.ts`         | Message history: stable hashes, compact message lines, and turn matching.       |
-| `src/capture.ts`              | Markdown rendering, header redaction, and raw file persistence.                 |
+| `src/capture.ts`              | Markdown rendering, header redaction, and capture file persistence.             |
+| `src/summary.ts`              | The versioned JSON summary: token meaning, part hashes, and unknown values.     |
 | `src/response-decoder.ts`     | Anthropic and OpenAI response interpretation (SSE and JSON).                    |
 | `src/errors.ts`               | Error codes, cause chains, and diagnostic formatting.                           |
 
@@ -77,10 +81,12 @@ These rules are covered by tests. Keep them when you change the code.
   disk errors affect only the capture, never the bytes the agent receives.
 - **Streaming is never delayed.** Captures are formatted after the response
   ends.
-- **Captures are consistent.** Raw files are written first and the `.md` file
-  last. Files use mode `0600` in a `0700` directory.
+- **Captures are consistent.** Raw files are written first, then the `.md` file,
+  and the `.json` summary last. Files use mode `0600` in a `0700` directory.
 - **Credentials are never rendered.** Header names that look like
   credentials are redacted in Markdown. Bodies are kept as sent.
+- **The summary never guesses.** A value that was not reported or could not be
+  read is `null`, never zero. See [summary file](summary-schema.md).
 - **Memory is bounded.** Each body copy stops at `maxCaptureBytes`
   (64 MiB by default) and the capture says that it is truncated.
 - **Saved setups are never lost by accident.** `--force` does not delete the

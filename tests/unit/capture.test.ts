@@ -4,10 +4,10 @@ import {
   type Exchange,
   isCredentialHeader,
   markdown,
-  requestText,
   responseSummary,
   safeHeaders,
 } from "../../src/capture.js";
+import { requestText } from "../../src/response-decoder.js";
 
 const event = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
 

@@ -24,6 +24,9 @@ so development tooling does not become a consumer requirement.
   requirements, and unsuitable upstream URLs.
 - **Captures:** representative Anthropic and OpenAI responses, fragmented tool
   arguments, reasoning, usage, compression, redaction, and unfamiliar payloads.
+- **Summary file:** one shape for both providers, equal meaning of input tokens,
+  unknown values, compressed, truncated, and incomplete captures, and no body
+  text.
 - **CLI parsing:** defaults, flag and environment precedence, port
   validation, rejection of unknown flags, and the test upstream rule.
 - **Review file:** summaries for Anthropic and OpenAI responses, prompt
