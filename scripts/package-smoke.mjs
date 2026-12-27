@@ -91,17 +91,17 @@ try {
   assert.equal(body, payload);
   assert.equal(auth, "Bearer smoke-secret");
   const logs = path.join(scratch, "request-logger-logs");
-  // The .md file is written last, so its presence means all three files exist.
+  // The .json file is written last, so its presence means all four files exist.
   const listed = () => (fs.existsSync(logs) ? fs.readdirSync(logs) : []);
   // The review file exists from startup, so it must not end this wait.
   const isCapture = (f) => f.endsWith(".md") && !f.endsWith(".review.md");
-  for (let i = 0; i < 50 && !listed().some(isCapture); i++) await delay(100);
+  for (let i = 0; i < 50 && !listed().some((f) => /^[^.].*\.json$/.test(f)); i++) await delay(100);
   // Count only capture files; the review file and its hidden temporary copy
   // are rewritten after every capture and may be present at any moment.
   const files = listed().filter((f) =>
-    /^[^.].*(?<!\.review)\.(?:md|request\.txt|response\.txt)$/.test(f),
+    /^[^.].*(?<!\.review)\.(?:md|json|request\.txt|response\.txt)$/.test(f),
   );
-  assert.equal(files.length, 3, files.join(", "));
+  assert.equal(files.length, 4, files.join(", "));
   assert(
     !listed().some((f) => !f.startsWith(".") && f.endsWith(".tmp")),
     "Temporary files must be hidden",

@@ -1,3 +1,4 @@
+import * as zlib from "node:zlib";
 import type { Protocol } from "./targets.js";
 
 interface ToolCall {
@@ -30,6 +31,32 @@ export interface DecodedResponse {
 // The complete stream is also kept in the Markdown capture.
 function array(value: unknown): any[] {
   return Array.isArray(value) ? value : [];
+}
+
+export function requestText(bytes: Buffer, encoding = ""): string {
+  try {
+    switch (encoding.toLowerCase()) {
+      case "gzip":
+        return zlib.gunzipSync(bytes).toString();
+      case "br":
+        return zlib.brotliDecompressSync(bytes).toString();
+      case "deflate":
+        return zlib.inflateSync(bytes).toString();
+      case "zstd": {
+        const decode = (zlib as unknown as { zstdDecompressSync?: (value: Buffer) => Buffer })
+          .zstdDecompressSync;
+        if (!decode) throw new Error("zstd requires Node 22.15+ or 23.8+");
+        return decode(bytes).toString();
+      }
+      case "":
+      case "identity":
+        return bytes.toString();
+      default:
+        throw new Error(`unsupported content encoding: ${encoding}`);
+    }
+  } catch (error) {
+    return `[Body could not be decoded: ${(error as Error).message}. Original bytes are in .request.txt]`;
+  }
 }
 
 export function parseJson(text: string): any {

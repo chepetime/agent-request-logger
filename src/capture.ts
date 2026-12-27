@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import type { IncomingHttpHeaders } from "node:http";
 import path from "node:path";
-import * as zlib from "node:zlib";
-import { decodeResponse, parseJson } from "./response-decoder.js";
+import { decodeResponse, parseJson, requestText } from "./response-decoder.js";
+import { captureSummary } from "./summary.js";
 import type { Protocol } from "./targets.js";
 
 export interface Exchange {
@@ -12,6 +12,8 @@ export interface Exchange {
   startedAt?: Date;
   responseEncoding?: string;
   agent: string;
+  /** Host name of the upstream. */
+  provider?: string;
   protocol: Protocol;
   method: string;
   url: string;
@@ -39,31 +41,6 @@ export function safeHeaders(headers: IncomingHttpHeaders): IncomingHttpHeaders {
       isCredentialHeader(name) ? "[REDACTED]" : value,
     ]),
   );
-}
-export function requestText(bytes: Buffer, encoding = ""): string {
-  try {
-    switch (encoding.toLowerCase()) {
-      case "gzip":
-        return zlib.gunzipSync(bytes).toString();
-      case "br":
-        return zlib.brotliDecompressSync(bytes).toString();
-      case "deflate":
-        return zlib.inflateSync(bytes).toString();
-      case "zstd": {
-        const decode = (zlib as unknown as { zstdDecompressSync?: (value: Buffer) => Buffer })
-          .zstdDecompressSync;
-        if (!decode) throw new Error("zstd requires Node 22.15+ or 23.8+");
-        return decode(bytes).toString();
-      }
-      case "":
-      case "identity":
-        return bytes.toString();
-      default:
-        throw new Error(`unsupported content encoding: ${encoding}`);
-    }
-  } catch (error) {
-    return `[Body could not be decoded: ${(error as Error).message}. Original bytes are in .request.txt]`;
-  }
 }
 function code(value: unknown): string {
   const text = typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? "null");
@@ -127,7 +104,12 @@ export async function saveExchange(directory: string, exchange: Exchange): Promi
     fs.writeFile(`${base}.request.txt`, exchange.request, { mode: 0o600 }),
     fs.writeFile(`${base}.response.txt`, exchange.response, { mode: 0o600 }),
   ]);
-  // Write Markdown last so a visible .md file means both raw files are ready.
   await fs.writeFile(`${base}.md`, markdown(exchange), { mode: 0o600 });
+  // Written last, and whole at once: a visible .json file means the capture is ready to read.
+  const temporary = path.join(directory, `.${prefix}.json.tmp`);
+  await fs.writeFile(temporary, `${JSON.stringify(captureSummary(exchange, prefix), null, 2)}\n`, {
+    mode: 0o600,
+  });
+  await fs.rename(temporary, `${base}.json`);
   return `${base}.md`;
 }

@@ -43,6 +43,11 @@ export function messageList(request: unknown): unknown[] | undefined {
   return Array.isArray(list) ? list : undefined;
 }
 
+export function toolName(tool: unknown): string {
+  const value = tool as { name?: unknown; type?: unknown; function?: { name?: unknown } } | null;
+  return String(value?.name ?? value?.function?.name ?? value?.type ?? "unnamed");
+}
+
 const record = (value: unknown) =>
   value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 const text = (value: unknown): string =>

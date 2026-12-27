@@ -1,8 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { type Exchange, requestText } from "./capture.js";
-import { describeMessage, fingerprint, messageList, previousTurn } from "./conversation.js";
-import { decodeResponse, parseJson } from "./response-decoder.js";
+import type { Exchange } from "./capture.js";
+import {
+  describeMessage,
+  fingerprint,
+  messageList,
+  previousTurn,
+  toolName,
+} from "./conversation.js";
+import { decodeResponse, parseJson, requestText } from "./response-decoder.js";
 
 /** One row of the review index: what a reader needs before opening a capture. */
 export interface RequestSummary {
@@ -29,11 +35,6 @@ export interface RequestSummary {
 const UNMATCHED_TAIL = 3;
 /** Most new messages shown for one request; the capture has the rest. */
 const NEW_MESSAGE_LIMIT = 12;
-
-function toolName(tool: unknown): string {
-  const value = tool as { name?: unknown; type?: unknown; function?: { name?: unknown } } | null;
-  return String(value?.name ?? value?.function?.name ?? value?.type ?? "unnamed");
-}
 
 /** Pure: reduce one exchange to the fields shown in the index. */
 export function summarize(exchange: Exchange, file: string): RequestSummary {

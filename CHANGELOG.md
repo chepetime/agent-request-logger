@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A JSON summary next to each capture, for programs: model, status, stop
+  reason, tool calls, token counts with cached input, and a hash and size for
+  the system prompt, each tool, and each message. It has the same shape for
+  Anthropic and OpenAI requests, holds no body text, and is written last. See
+  [summary file](docs/summary-schema.md).
+
 ## [0.2.2] - 2026-11-26
 
 ### Added

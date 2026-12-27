@@ -83,7 +83,7 @@ flowchart LR
 
 ## Captures
 
-One agent turn can send several model requests. Each request produces three
+One agent turn can send several model requests. Each request produces four
 files that share a timestamp and request ID:
 
 | File            | Contents                                                                |
@@ -91,9 +91,11 @@ files that share a timestamp and request ID:
 | `.md`           | Headers, system instructions, tools, messages, response text, and usage |
 | `.request.txt`  | The original request body bytes, including compression                  |
 | `.response.txt` | The original response body bytes                                        |
+| `.json`         | A small summary for programs, without body text                         |
 
-The `.md` file is written last, so its presence means the raw files are
-complete.
+The `.json` file is written last, so its presence means the other files are
+ready. Its fields, such as token counts, hashes, and tool names, are described in
+[summary file](https://github.com/chepetime/agent-request-logger/blob/main/docs/summary-schema.md).
 
 ### Review file for agents
 
@@ -176,6 +178,7 @@ to report a vulnerability.
 ## Documentation
 
 - [Agent setup and troubleshooting](https://github.com/chepetime/agent-request-logger/blob/main/docs/agents.md)
+- [Summary file](https://github.com/chepetime/agent-request-logger/blob/main/docs/summary-schema.md)
 - [Architecture](https://github.com/chepetime/agent-request-logger/blob/main/docs/architecture.md)
 - [Testing](https://github.com/chepetime/agent-request-logger/blob/main/docs/testing.md)
 - [Releases](https://github.com/chepetime/agent-request-logger/blob/main/docs/releases.md)

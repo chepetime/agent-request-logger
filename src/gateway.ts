@@ -218,6 +218,7 @@ function forwardRequest(
         requestId,
         startedAt,
         agent: context.target.name,
+        provider: context.target.upstream.hostname,
         protocol: context.target.protocol,
         method,
         url,
