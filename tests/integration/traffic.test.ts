@@ -73,6 +73,7 @@ it.each(["GET", "DELETE", "OPTIONS", "POST"])("forwards a chunked %s body", asyn
 });
 
 it("limits identical retries but keeps every distinct request", async () => {
+  await gateway.flush(); // Earlier tests may still be writing their captures.
   const before = (await fs.readdir(scratch)).length;
   const post = (body: string) =>
     send(
