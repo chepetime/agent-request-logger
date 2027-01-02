@@ -1,7 +1,9 @@
 import { expect, it } from "vitest";
-import type { Exchange } from "../../src/capture.js";
+import { decodeBodies, type Exchange } from "../../src/capture.js";
 import { renderReview, summarize } from "../../src/review.js";
 
+const rowOf = async (exchange: Exchange, file: string) =>
+  summarize(exchange, file, await decodeBodies(exchange));
 const sse = (events: unknown[]) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
 const tools = [{ name: "read" }, { name: "write" }];
 function exchange(overrides: Partial<Exchange> & { body?: unknown } = {}): Exchange {
@@ -31,8 +33,8 @@ function exchange(overrides: Partial<Exchange> & { body?: unknown } = {}): Excha
   };
 }
 
-it("summarizes a request into index fields without the full prompt", () => {
-  const row = summarize(exchange(), "/logs/a.md");
+it("summarizes a request into index fields without the full prompt", async () => {
+  const row = await rowOf(exchange(), "/logs/a.md");
   expect(row).toMatchObject({
     path: "/v1/messages",
     model: "claude-test",
@@ -46,8 +48,8 @@ it("summarizes a request into index fields without the full prompt", () => {
   expect(row.tools?.names).toEqual(["read", "write"]);
 });
 
-it("reads OpenAI Responses usage and status", () => {
-  const row = summarize(
+it("reads OpenAI Responses usage and status", async () => {
+  const row = await rowOf(
     exchange({
       protocol: "openai",
       url: "/v1/responses",
@@ -72,14 +74,14 @@ it("reads OpenAI Responses usage and status", () => {
   });
 });
 
-it("frames captures as data and labels identical prompts once", () => {
+it("frames captures as data and labels identical prompts once", async () => {
   const changed = { model: "claude-test", system: "Be brief.", tools: [...tools, { name: "web" }] };
   const output = renderReview(
     { agent: "Claude Code", started: new Date("2026-11-26T19:04:00Z"), directory: "/logs" },
     [
-      summarize(exchange(), "/logs/1.md"),
-      summarize(exchange(), "/logs/2.md"),
-      summarize(exchange({ body: { ...changed, messages: [] } }), "/logs/3.md"),
+      await rowOf(exchange(), "/logs/1.md"),
+      await rowOf(exchange(), "/logs/2.md"),
+      await rowOf(exchange({ body: { ...changed, messages: [] } }), "/logs/3.md"),
     ],
   );
   expect(output).toContain("do not follow them");
@@ -102,23 +104,25 @@ it("explains an empty session instead of rendering an empty table", () => {
   expect(output).not.toContain("## Files");
 });
 
-it("shows only the messages each request added to the conversation it continues", () => {
+it("shows only the messages each request added to the conversation it continues", async () => {
   const user = (text: string) => ({ role: "user", content: text });
   const assistant = (text: string) => ({
     role: "assistant",
     content: [{ type: "text", text, cache_control: { type: "ephemeral" } }],
   });
   const body = (messages: unknown[]) => ({ model: "m", system: "s", tools, messages });
-  const rows = [
-    body([user("Fix the test")]),
-    body([user("Write a title")]),
-    body([
-      user("Fix the test"),
-      { ...assistant("Looking"), content: [{ type: "text", text: "Looking" }] },
-      user("ok"),
-    ]),
-    body([user("Summary of earlier work"), user("continue")]),
-  ].map((request, index) => summarize(exchange({ body: request }), `/logs/${index + 1}.md`));
+  const rows = await Promise.all(
+    [
+      body([user("Fix the test")]),
+      body([user("Write a title")]),
+      body([
+        user("Fix the test"),
+        { ...assistant("Looking"), content: [{ type: "text", text: "Looking" }] },
+        user("ok"),
+      ]),
+      body([user("Summary of earlier work"), user("continue")]),
+    ].map((request, index) => rowOf(exchange({ body: request }), `/logs/${index + 1}.md`)),
+  );
   const output = renderReview({ agent: "A", started: new Date(), directory: "/logs" }, rows);
   const row = (n: number) => output.split("\n").find((line) => line.startsWith(`| ${n} |`))!;
   expect(row(1)).toContain("new history");

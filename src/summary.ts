@@ -1,6 +1,6 @@
-import type { Exchange } from "./capture.js";
+import type { Bodies, Exchange } from "./capture.js";
 import { asText, fingerprint, messageList, toolName } from "./conversation.js";
-import { decodeResponse, parseJson, requestText } from "./response-decoder.js";
+import { type BodyText, decodeResponse, parseJson } from "./response-decoder.js";
 
 export const SUMMARY_SCHEMA_VERSION = 1;
 
@@ -15,6 +15,8 @@ export interface BodyFile {
   encoding: string;
   bytes: number;
   truncated: boolean;
+  /** The .md file and this summary read only the beginning of the decompressed body. */
+  displayTruncated: boolean;
 }
 /** Null always means unknown. docs/summary-schema.md explains every field. */
 export interface CaptureSummary {
@@ -121,11 +123,11 @@ export function tokenSummary(usage: unknown[], protocol: Exchange["protocol"]): 
   return { ...NO_TOKENS };
 }
 
-function requestParts(exchange: Exchange, encoding: string) {
+function requestParts(exchange: Exchange, request: BodyText) {
   const parsed =
-    exchange.protocol === "raw" || exchange.requestTruncated
+    exchange.protocol === "raw" || exchange.requestTruncated || request.cut
       ? undefined
-      : parseJson(requestText(exchange.request, encoding));
+      : parseJson(request.text);
   const body = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : undefined;
   if (!body) {
     return { requestDecoded: false, model: null, system: null, tools: null, messages: null };
@@ -147,13 +149,13 @@ function requestParts(exchange: Exchange, encoding: string) {
   };
 }
 
-function responseParts(exchange: Exchange, encoding: string) {
-  const response = decodeResponse(requestText(exchange.response, encoding), exchange.protocol);
+function responseParts(exchange: Exchange, body: BodyText) {
+  const response = decodeResponse(body.text, exchange.protocol);
   const responseDecoded = exchange.protocol !== "raw" && response.payloads.length > 0;
   const stopReason = response.stopReason ?? null;
   const tokens = tokenSummary(response.usage, exchange.protocol);
   // A stream's first event can hold a provisional output count. Without the end, it is not the total.
-  const cut = exchange.responseIncomplete || exchange.responseTruncated;
+  const cut = exchange.responseIncomplete || exchange.responseTruncated || body.cut;
   if (cut && !stopReason) tokens.output = null;
   return {
     responseDecoded,
@@ -164,14 +166,14 @@ function responseParts(exchange: Exchange, encoding: string) {
 }
 
 /** Pure: the machine-readable summary of one exchange. It holds no body text and no header. */
-export function captureSummary(exchange: Exchange, base: string): CaptureSummary {
+export function captureSummary(exchange: Exchange, base: string, bodies: Bodies): CaptureSummary {
   const header = exchange.headers["content-encoding"];
   const requestEncoding = (Array.isArray(header) ? header[0] : header) || "identity";
   const responseEncoding = exchange.responseEncoding || "identity";
-  const { requestDecoded, model, ...request } = requestParts(exchange, requestEncoding);
+  const { requestDecoded, model, ...request } = requestParts(exchange, bodies.request);
   const { responseDecoded, stopReason, tokens, toolCalls } = responseParts(
     exchange,
-    responseEncoding,
+    bodies.response,
   );
   return {
     schemaVersion: SUMMARY_SCHEMA_VERSION,
@@ -198,12 +200,14 @@ export function captureSummary(exchange: Exchange, base: string): CaptureSummary
         encoding: requestEncoding,
         bytes: exchange.request.length,
         truncated: !!exchange.requestTruncated,
+        displayTruncated: bodies.request.cut,
       },
       response: {
         name: `${base}.response.txt`,
         encoding: responseEncoding,
         bytes: exchange.response.length,
         truncated: !!exchange.responseTruncated,
+        displayTruncated: bodies.response.cut,
       },
       markdown: `${base}.md`,
     },

@@ -34,29 +34,64 @@ function array(value: unknown): any[] {
   return Array.isArray(value) ? value : [];
 }
 
-export function requestText(bytes: Buffer, encoding = ""): string {
-  try {
-    switch (encoding.toLowerCase()) {
-      case "gzip":
-        return zlib.gunzipSync(bytes).toString();
-      case "br":
-        return zlib.brotliDecompressSync(bytes).toString();
-      case "deflate":
-        return zlib.inflateSync(bytes).toString();
-      case "zstd": {
-        const decode = (zlib as unknown as { zstdDecompressSync?: (value: Buffer) => Buffer })
-          .zstdDecompressSync;
-        if (!decode) throw new Error("zstd requires Node 22.15+ or 23.8+");
-        return decode(bytes).toString();
-      }
-      case "":
-      case "identity":
-        return bytes.toString();
-      default:
-        throw new Error(`unsupported content encoding: ${encoding}`);
+/** Bytes kept per body for captures, and shown of a body after decompression. */
+export const DEFAULT_MAX_CAPTURE_BYTES = 64 * 1024 * 1024;
+
+export interface BodyText {
+  text: string;
+  /** Decompression stopped at the limit; the text is only the beginning of the body. */
+  cut: boolean;
+}
+
+function decompressor(encoding: string): zlib.Gunzip | undefined {
+  switch (encoding) {
+    case "gzip":
+      return zlib.createGunzip();
+    case "br":
+      return zlib.createBrotliDecompress() as unknown as zlib.Gunzip;
+    case "deflate":
+      return zlib.createInflate() as unknown as zlib.Gunzip;
+    case "zstd": {
+      const create = (zlib as unknown as { createZstdDecompress?: () => zlib.Gunzip })
+        .createZstdDecompress;
+      if (!create) throw new Error("zstd requires Node 22.15+ or 23.8+");
+      return create();
     }
+    case "":
+    case "identity":
+      return undefined;
+    default:
+      throw new Error(`unsupported content encoding: ${encoding}`);
+  }
+}
+
+/**
+ * A body as text for display. A small compressed body can expand without bound,
+ * so decompression is streamed and stops after `limit` bytes.
+ */
+export async function bodyText(bytes: Buffer, encoding: string, limit: number): Promise<BodyText> {
+  try {
+    const stream = decompressor(encoding.toLowerCase());
+    // An uncompressed body was already limited when it was copied.
+    if (!stream) return { text: bytes.toString(), cut: false };
+    stream.end(bytes);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let cut = false;
+    for await (const chunk of stream as AsyncIterable<Buffer>) {
+      const room = limit - size;
+      cut = chunk.length > room;
+      chunks.push(cut ? chunk.subarray(0, room) : chunk);
+      size += chunk.length;
+      // Leaving the loop destroys the stream, which ends the decompression.
+      if (cut) break;
+    }
+    return { text: Buffer.concat(chunks).toString(), cut };
   } catch (error) {
-    return `[Body could not be decoded: ${(error as Error).message}. Original bytes are in .request.txt]`;
+    return {
+      text: `[Body could not be decoded: ${(error as Error).message}. Original bytes are in .request.txt]`,
+      cut: false,
+    };
   }
 }
 

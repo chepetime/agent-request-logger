@@ -4,6 +4,7 @@ import https from "node:https";
 import { performance } from "node:perf_hooks";
 import { type Exchange, saveExchange } from "./capture.js";
 import { formatError, LoggerError } from "./errors.js";
+import { DEFAULT_MAX_CAPTURE_BYTES } from "./response-decoder.js";
 import type { Target } from "./targets.js";
 
 export interface GatewayOptions {
@@ -11,7 +12,10 @@ export interface GatewayOptions {
   directory: string;
   /** Send traffic to this origin instead of the target's provider (tests only). */
   override?: URL;
-  /** Bytes kept per request or response body for captures. Traffic is never cut. */
+  /**
+   * Bytes kept per request or response body for captures, and most bytes shown
+   * of a decompressed one. Traffic is never cut.
+   */
   maxCaptureBytes?: number;
   /** Write one capture and return its file. Defaults to writing on this thread. */
   save?: (exchange: Exchange) => Promise<string>;
@@ -28,8 +32,6 @@ export interface Gateway {
   /** Stop accepting traffic, end open streams, and wait for their captures. */
   close(): Promise<void>;
 }
-
-export const DEFAULT_MAX_CAPTURE_BYTES = 64 * 1024 * 1024;
 
 interface ForwardingContext {
   target: Target;
@@ -248,6 +250,7 @@ function forwardRequest(
           response: responseBody.bytes(),
           requestTruncated: requestBody.truncated,
           responseTruncated: responseBody.truncated,
+          displayLimit: context.maxCaptureBytes,
           responseEncoding: String(response.headers["content-encoding"] ?? ""),
           elapsedMs: Math.round(performance.now() - started),
           responseIncomplete: clientClosed,

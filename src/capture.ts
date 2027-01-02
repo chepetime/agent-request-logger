@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import type { IncomingHttpHeaders } from "node:http";
 import path from "node:path";
-import { decodeResponse, parseJson, requestText } from "./response-decoder.js";
+import {
+  type BodyText,
+  bodyText,
+  DEFAULT_MAX_CAPTURE_BYTES,
+  decodeResponse,
+  parseJson,
+} from "./response-decoder.js";
 import { captureSummary } from "./summary.js";
 import type { Protocol } from "./targets.js";
 
@@ -26,6 +32,22 @@ export interface Exchange {
   /** The body exceeded the capture limit; the copy holds only its beginning. */
   requestTruncated?: boolean;
   responseTruncated?: boolean;
+  /** Most bytes to show of a decompressed body. Defaults to the capture limit. */
+  displayLimit?: number;
+}
+export interface Bodies {
+  request: BodyText;
+  response: BodyText;
+}
+/** Both bodies as display text, each limited in size. */
+export async function decodeBodies(exchange: Exchange): Promise<Bodies> {
+  const header = exchange.headers["content-encoding"];
+  const limit = exchange.displayLimit ?? DEFAULT_MAX_CAPTURE_BYTES;
+  const requestEncoding = (Array.isArray(header) ? header[0] : header) ?? "";
+  return {
+    request: await bodyText(exchange.request, requestEncoding, limit),
+    response: await bodyText(exchange.response, exchange.responseEncoding ?? "", limit),
+  };
 }
 // Names are matched as whole words, so "x-auth-token" and "x_api_key" are hidden
 // while "anthropic-beta" and "session_id" remain.
@@ -77,11 +99,14 @@ export function responseSummary(text: string, protocol: Protocol): string {
   return sections.join("\n\n") || code(decoded.payloads.length ? decoded.payloads : text);
 }
 
-export function markdown(exchange: Exchange): string {
-  const encoding = exchange.headers["content-encoding"];
-  const text = requestText(exchange.request, Array.isArray(encoding) ? encoding[0] : encoding);
-  const request = parseJson(text);
-  const responseText = requestText(exchange.response, exchange.responseEncoding);
+const cutNote = (body: "Request" | "Response") =>
+  `${body} body was decompressed only up to the display limit; the rest is left out here. ` +
+  `The .${body.toLowerCase()}.txt file keeps the bytes as received.`;
+
+export function markdown(exchange: Exchange, bodies: Bodies): string {
+  const text = bodies.request.text;
+  const request = bodies.request.cut ? undefined : parseJson(text);
+  const responseText = bodies.response.text;
   const notes = [
     exchange.responseIncomplete &&
       "Response stream closed before the upstream finished; capture may be incomplete.",
@@ -89,6 +114,8 @@ export function markdown(exchange: Exchange): string {
       "Request body exceeded the capture limit; only its beginning was saved.",
     exchange.responseTruncated &&
       "Response body exceeded the capture limit; only its beginning was saved.",
+    bodies.request.cut && cutNote("Request"),
+    bodies.response.cut && cutNote("Response"),
   ].filter(Boolean);
   const sections = [
     "# Agent HTTP capture",
@@ -121,12 +148,18 @@ export async function saveExchange(directory: string, exchange: Exchange): Promi
     fs.writeFile(`${base}.request.txt`, exchange.request, { mode: 0o600 }),
     fs.writeFile(`${base}.response.txt`, exchange.response, { mode: 0o600 }),
   ]);
-  await fs.writeFile(`${base}.md`, markdown(exchange), { mode: 0o600 });
+  // Decoded after the raw files, so those exist even if this fails.
+  const bodies = await decodeBodies(exchange);
+  await fs.writeFile(`${base}.md`, markdown(exchange, bodies), { mode: 0o600 });
   // Written last, and whole at once: a visible .json file means the capture is ready to read.
   const temporary = path.join(directory, `.${prefix}.json.tmp`);
-  await fs.writeFile(temporary, `${JSON.stringify(captureSummary(exchange, prefix), null, 2)}\n`, {
-    mode: 0o600,
-  });
+  await fs.writeFile(
+    temporary,
+    `${JSON.stringify(captureSummary(exchange, prefix, bodies), null, 2)}\n`,
+    {
+      mode: 0o600,
+    },
+  );
   await fs.rename(temporary, `${base}.json`);
   return `${base}.md`;
 }

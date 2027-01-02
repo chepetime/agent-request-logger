@@ -1,8 +1,10 @@
 import { brotliCompressSync, deflateSync, gzipSync, zstdCompressSync } from "node:zlib";
 import { expect, it } from "vitest";
-import type { Exchange } from "../../src/capture.js";
+import { decodeBodies, type Exchange } from "../../src/capture.js";
 import { captureSummary, tokenSummary } from "../../src/summary.js";
 
+const summaryOf = async (exchange: Exchange) =>
+  captureSummary(exchange, "base", await decodeBodies(exchange));
 const json = (value: unknown) => Buffer.from(JSON.stringify(value));
 const stream = (...events: unknown[]) =>
   Buffer.from(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
@@ -82,9 +84,9 @@ const shape = (value: unknown): unknown =>
       ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shape(item)]))
       : null;
 
-it("gives Anthropic and OpenAI requests the same shape and the same meaning of input", () => {
-  const first = captureSummary(anthropic(), "base");
-  const second = captureSummary(openai(), "base");
+it("gives Anthropic and OpenAI requests the same shape and the same meaning of input", async () => {
+  const first = await summaryOf(anthropic());
+  const second = await summaryOf(openai());
   expect(shape(first)).toEqual(shape(second));
   expect(first).toMatchObject({
     schemaVersion: 1,
@@ -153,8 +155,8 @@ it.each([
   },
 );
 
-it("reads usage and tool calls from completed JSON responses", () => {
-  const chat = captureSummary(
+it("reads usage and tool calls from completed JSON responses", async () => {
+  const chat = await summaryOf(
     openai({
       url: "/v1/chat/completions",
       request: json({ model: "gpt", messages: [{ role: "system", content: "x" }] }),
@@ -168,7 +170,6 @@ it("reads usage and tool calls from completed JSON responses", () => {
         usage: { prompt_tokens: 3, completion_tokens: 1 },
       }),
     }),
-    "base",
   );
   expect(chat).toMatchObject({
     system: null,
@@ -186,17 +187,19 @@ it.each([
   ["br", brotliCompressSync],
   ["deflate", deflateSync],
   ["zstd", zstdCompressSync],
-] as const)("reads a %s request and names the encoding of the raw file", (encoding, compress) => {
-  const request = compress(json(anthropicRequest));
-  const summary = captureSummary(
-    anthropic({ request, headers: { "content-encoding": encoding } }),
-    "base",
-  );
-  expect(summary.system).toEqual(captureSummary(anthropic(), "base").system);
-  expect(summary.files.request).toMatchObject({ encoding, bytes: request.length });
-});
+] as const)(
+  "reads a %s request and names the encoding of the raw file",
+  async (encoding, compress) => {
+    const request = compress(json(anthropicRequest));
+    const summary = await summaryOf(
+      anthropic({ request, headers: { "content-encoding": encoding } }),
+    );
+    expect(summary.system).toEqual((await summaryOf(anthropic())).system);
+    expect(summary.files.request).toMatchObject({ encoding, bytes: request.length });
+  },
+);
 
-it("reports the parts of an unreadable request as unknown, not as empty", () => {
+it("reports the parts of an unreadable request as unknown, not as empty", async () => {
   const unknown = {
     requestDecoded: false,
     model: null,
@@ -205,7 +208,7 @@ it("reports the parts of an unreadable request as unknown, not as empty", () => 
     messages: null,
   };
   const cut = json(anthropicRequest).subarray(0, 40);
-  const truncated = captureSummary(anthropic({ request: cut, requestTruncated: true }), "base");
+  const truncated = await summaryOf(anthropic({ request: cut, requestTruncated: true }));
   expect(truncated).toMatchObject({
     ...unknown,
     files: { request: { truncated: true } },
@@ -218,14 +221,14 @@ it("reports the parts of an unreadable request as unknown, not as empty", () => 
     { requestTruncated: true },
     { protocol: "raw" as const },
   ]) {
-    expect(captureSummary(anthropic(over), "base")).toMatchObject(unknown);
+    expect(await summaryOf(anthropic(over))).toMatchObject(unknown);
   }
 });
 
-it("marks a cut response and does not report its provisional output count", () => {
+it("marks a cut response and does not report its provisional output count", async () => {
   const response = stream(anthropicStart);
   for (const over of [{ responseIncomplete: true }, { responseTruncated: true }]) {
-    const summary = captureSummary(anthropic({ response, ...over }), "base");
+    const summary = await summaryOf(anthropic({ response, ...over }));
     expect(summary).toMatchObject({
       stopReason: null,
       tokens: { input: 100, output: null },
@@ -234,13 +237,12 @@ it("marks a cut response and does not report its provisional output count", () =
     });
   }
   // The stop reason arrived, so the count is final although the connection closed early.
-  expect(captureSummary(anthropic({ responseIncomplete: true }), "base").tokens.output).toBe(7);
+  expect((await summaryOf(anthropic({ responseIncomplete: true }))).tokens.output).toBe(7);
 });
 
-it("reports a response that is not from a model as unknown", () => {
-  const summary = captureSummary(
+it("reports a response that is not from a model as unknown", async () => {
+  const summary = await summaryOf(
     anthropic({ status: 502, response: Buffer.from("<html>Bad gateway</html>") }),
-    "base",
   );
   expect(summary).toMatchObject({
     status: 502,
@@ -251,8 +253,8 @@ it("reports a response that is not from a model as unknown", () => {
   });
 });
 
-it("holds no body text, header value or query string", () => {
+it("holds no body text, header value or query string", async () => {
   for (const exchange of [anthropic(), openai()]) {
-    expect(JSON.stringify(captureSummary(exchange, "base"))).not.toMatch(/-TEXT/);
+    expect(JSON.stringify(await summaryOf(exchange))).not.toMatch(/-TEXT/);
   }
 });

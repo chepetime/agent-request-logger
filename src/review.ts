@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Exchange } from "./capture.js";
+import { type Bodies, decodeBodies, type Exchange } from "./capture.js";
 import {
   describeMessage,
   fingerprint,
@@ -8,7 +8,7 @@ import {
   previousTurn,
   toolName,
 } from "./conversation.js";
-import { decodeResponse, parseJson, requestText } from "./response-decoder.js";
+import { decodeResponse, parseJson } from "./response-decoder.js";
 
 /** One row of the review index: what a reader needs before opening a capture. */
 export interface RequestSummary {
@@ -37,16 +37,10 @@ const UNMATCHED_TAIL = 3;
 const NEW_MESSAGE_LIMIT = 12;
 
 /** Pure: reduce one exchange to the fields shown in the index. */
-export function summarize(exchange: Exchange, file: string): RequestSummary {
-  const encoding = exchange.headers["content-encoding"];
+export function summarize(exchange: Exchange, file: string, bodies: Bodies): RequestSummary {
   const request =
-    exchange.protocol === "raw"
-      ? undefined
-      : parseJson(requestText(exchange.request, Array.isArray(encoding) ? encoding[0] : encoding));
-  const response = decodeResponse(
-    requestText(exchange.response, exchange.responseEncoding),
-    exchange.protocol,
-  );
+    exchange.protocol === "raw" || bodies.request.cut ? undefined : parseJson(bodies.request.text);
+  const response = decodeResponse(bodies.response.text, exchange.protocol);
   const system = request?.system ?? request?.instructions;
   const messages = messageList(request);
   const tools = Array.isArray(request?.tools) ? request.tools : undefined;
@@ -74,6 +68,7 @@ export function summarize(exchange: Exchange, file: string): RequestSummary {
     notes: [
       exchange.responseIncomplete && "incomplete",
       (exchange.requestTruncated || exchange.responseTruncated) && "truncated",
+      (bodies.request.cut || bodies.response.cut) && "display cut off",
     ].filter((note): note is string => !!note),
   };
 }
@@ -262,8 +257,8 @@ export class ReviewSession {
     return this.write();
   }
 
-  add(exchange: Exchange, file: string): Promise<void> {
-    this.rows.push(summarize(exchange, file));
+  async add(exchange: Exchange, file: string): Promise<void> {
+    this.rows.push(summarize(exchange, file, await decodeBodies(exchange)));
     // Captures finish out of order; the index follows the request start order.
     this.rows.sort((a, b) => a.time.getTime() - b.time.getTime());
     return this.write();

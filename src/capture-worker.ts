@@ -14,7 +14,9 @@ const send = (message: FromWorker) => port.postMessage(message);
 const review = reviewing
   ? new ReviewSession(directory, agent, (error) => send({ type: "review-error", error }))
   : undefined;
-const saving = new Set<Promise<void>>();
+// One capture at a time: each holds its decoded bodies, so running them together
+// would multiply the memory that the display limit bounds.
+let saving = Promise.resolve();
 
 // A Buffer arrives as a plain Uint8Array; view the same bytes as a Buffer again.
 const asBuffer = (bytes: Uint8Array) =>
@@ -37,13 +39,12 @@ async function save(id: number, received: Exchange): Promise<void> {
 
 port.on("message", async (message: ToWorker) => {
   if (message.type === "save") {
-    const task = save(message.id, message.exchange).finally(() => saving.delete(task));
-    saving.add(task);
+    saving = saving.then(() => save(message.id, message.exchange));
   } else if (message.type === "start") {
     await review?.start();
     send({ type: "started", file: review?.file });
   } else {
-    await Promise.all([...saving]);
+    await saving;
     await review?.flush();
     send({ type: "closed" });
   }

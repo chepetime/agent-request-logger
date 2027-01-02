@@ -255,3 +255,51 @@ it("records an open stream as incomplete when the gateway closes", async () => {
   expect(capture).toContain("partial");
   expect(capture).toContain("capture may be incomplete");
 });
+
+it("shows only the beginning of a body that expands past the limit", async () => {
+  scratch = await fs.mkdtemp(path.join(os.tmpdir(), "logger-expand-"));
+  const request = gzipSync(JSON.stringify({ model: "test", input: "q".repeat(100_000) }));
+  const reply = gzipSync("r".repeat(100_000));
+  const origin = await listen(
+    http.createServer((req, res) => {
+      req.resume();
+      res.writeHead(200, { "content-encoding": "gzip" });
+      res.end(reply);
+    }),
+  );
+  let captured!: (file: string) => void;
+  const done = new Promise<string>((resolve) => {
+    captured = resolve;
+  });
+  const gateway = await listen(
+    createGateway({
+      target: resolveTarget({ agent: "codex", provider: "openai" }, 8787),
+      directory: scratch,
+      override: new URL(origin),
+      maxCaptureBytes: 1000,
+      onCapture: captured,
+    }).server,
+  );
+  await (
+    await fetch(`${gateway}/v1/responses`, {
+      method: "POST",
+      headers: { "content-encoding": "gzip" },
+      body: request,
+    })
+  ).arrayBuffer();
+  const file = await done;
+  const read = (extension: string) => fs.readFile(file.replace(/md$/, extension));
+  expect(await read("request.txt")).toEqual(request);
+  expect(await read("response.txt")).toEqual(reply);
+  const markdown = await fs.readFile(file, "utf8");
+  expect(markdown).toContain("Request body was decompressed only up to the display limit");
+  expect(markdown).toContain("Response body was decompressed only up to the display limit");
+  expect(markdown.length).toBeLessThan(10_000);
+  expect(JSON.parse(String(await read("json")))).toMatchObject({
+    model: null,
+    files: {
+      request: { truncated: false, displayTruncated: true },
+      response: { truncated: false, displayTruncated: true },
+    },
+  });
+});

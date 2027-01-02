@@ -99,7 +99,9 @@ These rules are covered by tests. Keep them when you change the code.
   read is `null`, never zero. See [summary file](summary-schema.md).
 - **Memory is bounded.** Each body copy stops at `maxCaptureBytes`
   (64 MiB by default) and the capture says that it is truncated. Decompressing
-  a body for display is not limited.
+  a body for display stops at the same number of bytes: the `.md` and `.json`
+  files say that the display was cut off, and the raw files are unchanged. The
+  worker writes one capture at a time, so these limits do not add up.
 - **Saved setups are never lost by accident.** `--force` does not delete the
   saved file, and preference writes use write-then-rename.
 - **The configured host cannot be changed by a request.** Incoming paths are

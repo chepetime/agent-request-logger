@@ -18,28 +18,33 @@ other files of the capture are ready. A capture without it was interrupted.
 
 ## Fields
 
-| Field                               | Meaning                                                                               |
-| ----------------------------------- | ------------------------------------------------------------------------------------- |
-| `schemaVersion`                     | `1`                                                                                   |
-| `requestId`                         | The ID in the file names and in diagnostics                                           |
-| `startedAt`, `durationMs`           | When the request arrived (ISO 8601, UTC), and the time until the response ended       |
-| `agent`, `provider`                 | The agent's name, and the host name the request went to                               |
-| `protocol`                          | `anthropic`, `openai`, or `raw`. Bodies of `raw` captures are not interpreted         |
-| `model`                             | The model the request asked for                                                       |
-| `method`, `path`, `status`          | The HTTP request without its query string, and the response status                    |
-| `stopReason`                        | Why the model stopped, in the provider's own words                                    |
-| `tokens`                            | See [Tokens](#tokens)                                                                 |
-| `system`                            | `hash` and `bytes` of the system prompt; `null` when a decoded request has none       |
-| `tools`                             | `name`, `hash`, and `bytes` of each tool offered                                      |
-| `messages`                          | `role`, `hash`, and `bytes` of each message. An item without a role has its type here |
-| `toolCalls`                         | The name of each tool the model called, in order                                      |
-| `requestDecoded`, `responseDecoded` | Whether the body could be read. When false, the fields taken from it are `null`       |
-| `incomplete`                        | The connection closed before the response ended                                       |
-| `files.request`, `files.response`   | `name` in the same folder, `encoding` and `bytes` of the saved body, and `truncated`  |
-| `files.markdown`                    | Name of the Markdown capture                                                          |
+| Field                               | Meaning                                                                                                  |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `schemaVersion`                     | `1`                                                                                                      |
+| `requestId`                         | The ID in the file names and in diagnostics                                                              |
+| `startedAt`, `durationMs`           | When the request arrived (ISO 8601, UTC), and the time until the response ended                          |
+| `agent`, `provider`                 | The agent's name, and the host name the request went to                                                  |
+| `protocol`                          | `anthropic`, `openai`, or `raw`. Bodies of `raw` captures are not interpreted                            |
+| `model`                             | The model the request asked for                                                                          |
+| `method`, `path`, `status`          | The HTTP request without its query string, and the response status                                       |
+| `stopReason`                        | Why the model stopped, in the provider's own words                                                       |
+| `tokens`                            | See [Tokens](#tokens)                                                                                    |
+| `system`                            | `hash` and `bytes` of the system prompt; `null` when a decoded request has none                          |
+| `tools`                             | `name`, `hash`, and `bytes` of each tool offered                                                         |
+| `messages`                          | `role`, `hash`, and `bytes` of each message. An item without a role has its type here                    |
+| `toolCalls`                         | The name of each tool the model called, in order                                                         |
+| `requestDecoded`, `responseDecoded` | Whether the body could be read. When false, the fields taken from it are `null`                          |
+| `incomplete`                        | The connection closed before the response ended                                                          |
+| `files.request`, `files.response`   | `name` in the same folder, `encoding` and `bytes` of the saved body, `truncated`, and `displayTruncated` |
+| `files.markdown`                    | Name of the Markdown capture                                                                             |
 
 `truncated` means that the body exceeded the capture limit and only its
 beginning was saved. A truncated request is not decoded.
+
+`displayTruncated` means that the body expanded past the display limit (the
+capture limit, 64 MiB) when it was decompressed. The summary and the `.md` file
+read only that beginning, so the same rules apply as for a truncated body. The
+saved file is not affected.
 
 Chat Completions sends the system prompt as a message, so `system` is `null`
 and the prompt is a message with the role `system` or `developer`.
