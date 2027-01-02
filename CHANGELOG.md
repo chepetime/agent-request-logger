@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Long sessions with much inline code no longer lose their `.md` and `.json`
+  files to a stack overflow.
+- Credentials in a URL query string, and in headers that separate words with
+  underscores, are redacted.
+- Chunked `GET`, `DELETE`, and `OPTIONS` bodies are forwarded, and repeated
+  headers are no longer merged or dropped.
+- Different requests are no longer discarded as retries when more than 20 share
+  a URL and status within two seconds.
+- Captured text can no longer add lines or table cells to the review file.
+- Unusual payload values no longer stop a capture from being written.
+
+### Changed
+
+- Captures are written on a worker thread, so a large one no longer pauses other
+  streams.
+
 ## [0.4.0] - 2027-01-02
 
 ### Changed

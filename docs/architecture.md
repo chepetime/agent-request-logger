@@ -18,7 +18,10 @@ flowchart TD
   wizard --> discovery[model-discovery.ts]
   wizard --> targets
   targets --> setup[agent-setup.ts]
-  main --> review[review.ts]
+  main --> captures[captures.ts]
+  captures -. thread .-> worker[capture-worker.ts]
+  worker --> review[review.ts]
+  worker --> capture
   review --> capture
   review --> conversation[conversation.ts]
   review --> decoder
@@ -45,6 +48,8 @@ flowchart TD
 | `extensions/pi.js`            | Pi extension that points one run at the logger.                                 |
 | `src/model-discovery.ts`      | Optional `/v1/models` listing for custom providers.                             |
 | `src/gateway.ts`              | HTTP forwarding, stream lifecycle, bounded body copies, capture scheduling.     |
+| `src/captures.ts`             | Starts the capture worker, and restarts it after a crash.                       |
+| `src/capture-worker.ts`       | Writes captures and the review away from the forwarding thread.                 |
 | `src/review.ts`               | The session review index: per-request summaries, prompt deduplication, framing. |
 | `src/conversation.ts`         | Message history: stable hashes, compact message lines, and turn matching.       |
 | `src/capture.ts`              | Markdown rendering, header redaction, and capture file persistence.             |
@@ -69,9 +74,9 @@ flowchart TD
 6. When the response ends, or the client disconnects, the exchange is
    recorded once. Model requests (`/messages`, `/responses`,
    `/chat/completions`) are written to disk; other traffic is forwarded only.
-7. After each capture write, `onCapture(file, exchange)` lets `main.ts` add a
-   summary row to the session's `ReviewSession`, which rewrites the review
-   file atomically. Writes are queued, so rows are never lost to a race.
+7. A worker thread writes the capture and adds its row to the session's
+   `ReviewSession`, which rewrites the review file atomically. Writes are
+   queued, so rows are never lost to a race.
 8. On SIGINT or SIGTERM, `close()` stops new connections, ends open streams
    (which records their partial responses), and waits for every capture
    write and the last review update. A second signal exits at once.
@@ -82,16 +87,19 @@ These rules are covered by tests. Keep them when you change the code.
 
 - **Traffic is never changed or cut.** Capture limits, decoding failures, and
   disk errors affect only the capture, never the bytes the agent receives.
-- **Streaming is never delayed.** Captures are formatted after the response
-  ends.
+  Repeated headers and chunked bodies are forwarded as sent. The logger sets
+  `Host` and `Accept-Encoding`, and drops headers that apply to one connection.
+- **Streaming is not held up by captures.** They are formatted and written on a
+  worker thread, after the response ends.
 - **Captures are consistent.** Raw files are written first, then the `.md` file,
   and the `.json` summary last. Files use mode `0600` in a `0700` directory.
-- **Credentials are never rendered.** Header names that look like
-  credentials are redacted in Markdown. Bodies are kept as sent.
+- **Credentials are never rendered.** Header and query parameter names that
+  look like credentials are redacted in Markdown. Bodies are kept as sent.
 - **The summary never guesses.** A value that was not reported or could not be
   read is `null`, never zero. See [summary file](summary-schema.md).
 - **Memory is bounded.** Each body copy stops at `maxCaptureBytes`
-  (64 MiB by default) and the capture says that it is truncated.
+  (64 MiB by default) and the capture says that it is truncated. Decompressing
+  a body for display is not limited.
 - **Saved setups are never lost by accident.** `--force` does not delete the
   saved file, and preference writes use write-then-rename.
 - **The configured host cannot be changed by a request.** Incoming paths are
@@ -102,8 +110,8 @@ These rules are covered by tests. Keep them when you change the code.
 - **New messages are found by content, not position.** A request continues
   the latest earlier request whose message hashes are a prefix of its own.
   Prompt-caching markers are ignored in hashes because they move every turn.
-- **Retries cannot flood the disk.** Identical model captures are limited to
-  20 in a two-second window. Every response is still forwarded.
+- **Retries cannot flood the disk.** Captures with the same method, URL,
+  status, and request body are limited to 20 in a two-second window. Every response is still forwarded.
 
 ## Design decisions
 

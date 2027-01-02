@@ -81,7 +81,8 @@ export function summarize(exchange: Exchange, file: string): RequestSummary {
 const cell = (value: unknown) =>
   value === undefined || value === ""
     ? "–"
-    : String(value).replaceAll("|", "\\|").replaceAll(/\s+/g, " ");
+    : // Backslashes first, or one before a pipe would cancel the pipe's escape.
+      String(value).replaceAll("\\", "\\\\").replaceAll("|", "\\|").replaceAll(/\s+/g, " ");
 const shorten = (text: string, limit: number) =>
   text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 const letter = (index: number) => (index < 26 ? String.fromCharCode(65 + index) : `Z${index - 25}`);
@@ -184,7 +185,10 @@ export function renderReview(
         ]
       : [];
     previous = set.names;
-    const detail = change.length ? change.join(" ") : shorten(set.names.join(", "), 300);
+    // Names come from the request; keep them on this line.
+    const detail = (
+      change.length ? change.join(" ") : shorten(set.names.join(", "), 300)
+    ).replaceAll(/\s+/g, " ");
     return `- Tools ${set.label}: ${set.names.length} tools, first in #${set.first}. ${detail}`;
   });
 

@@ -43,16 +43,17 @@ export function messageList(request: unknown): unknown[] | undefined {
   return Array.isArray(list) ? list : undefined;
 }
 
+/** Any payload value as text. String() throws for objects such as {"toString":null}. */
+export const asText = (value: unknown): string =>
+  typeof value === "string" ? value : value == null ? "" : JSON.stringify(value);
+
 export function toolName(tool: unknown): string {
   const value = tool as { name?: unknown; type?: unknown; function?: { name?: unknown } } | null;
-  return String(value?.name ?? value?.function?.name ?? value?.type ?? "unnamed");
+  return asText(value?.name ?? value?.function?.name ?? value?.type ?? "unnamed");
 }
 
 const record = (value: unknown) =>
   value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-const text = (value: unknown): string =>
-  typeof value === "string" ? value : value == null ? "" : JSON.stringify(value);
-
 const squash = (value: string) => value.replaceAll(/\s+/g, " ").trim();
 
 // Agents inject context as text wrapped in one tag (<system-reminder>…).
@@ -75,9 +76,9 @@ function describePart(part: unknown): string {
     case "text":
     case "input_text":
     case "output_text":
-      return describeText(text(item.text));
+      return describeText(asText(item.text));
     case "tool_use":
-      return `[tool_use ${text(item.name)} ${describeText(text(item.input))}]`;
+      return `[tool_use ${asText(item.name)} ${describeText(asText(item.input))}]`;
     case "tool_result":
       return `[tool_result ${describeContent(item.content)}]`;
     case "thinking":
@@ -88,23 +89,23 @@ function describePart(part: unknown): string {
     case "input_image":
       return "[image]";
     default:
-      return `[${text(item.type) || "part"}]`;
+      return `[${asText(item.type) || "part"}]`;
   }
 }
 
 function describeContent(content: unknown): string {
   if (Array.isArray(content)) return content.map(describePart).join(" ");
-  return describeText(text(content));
+  return describeText(asText(content));
 }
 
 /** One short line per message: "role: content", with tool activity in brackets. */
 export function describeMessage(message: unknown): string {
   const item = record(message);
-  let role = text(item.role ?? item.type) || "item";
+  let role = asText(item.role ?? item.type) || "item";
   let body: string;
   if (item.type === "function_call") {
     role = "assistant";
-    body = `[call ${text(item.name)} ${describeText(text(item.arguments))}]`;
+    body = `[call ${asText(item.name)} ${describeText(asText(item.arguments))}]`;
   } else if (item.type === "function_call_output") {
     role = "tool";
     body = `[output ${describeContent(item.output)}]`;
@@ -115,12 +116,13 @@ export function describeMessage(message: unknown): string {
     const calls = Array.isArray(item.tool_calls)
       ? item.tool_calls.map((call) => {
           const fn = record(record(call).function);
-          return `[call ${text(fn.name)} ${describeText(text(fn.arguments))}]`;
+          return `[call ${asText(fn.name)} ${describeText(asText(fn.arguments))}]`;
         })
       : [];
     body = [describeContent(item.content), ...calls].filter(Boolean).join(" ");
   }
-  const line = `${role}: ${squash(body)}`;
+  // The role is payload text too, and a newline would escape the list item.
+  const line = `${squash(role)}: ${squash(body)}`;
   return line.length > MESSAGE_LINE_LIMIT ? `${line.slice(0, MESSAGE_LINE_LIMIT - 1)}…` : line;
 }
 

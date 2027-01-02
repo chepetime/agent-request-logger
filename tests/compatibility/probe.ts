@@ -11,9 +11,15 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import http from "node:http";
-import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import {
+  agentEnvironment,
+  listen,
+  stopProcessGroup,
+  writeCodexLogin,
+  writeHomeFile,
+} from "./isolation.js";
 
 const TIMEOUT_MS = 20_000;
 const root = path.resolve(".cache/agents");
@@ -41,12 +47,6 @@ async function binDirectory(): Promise<string> {
   assert(versions.length, "Run pnpm test:compat -- opencode-v2 first");
   return path.join(root, agent, versions[versions.length - 1]);
 }
-async function listen(server: http.Server): Promise<string> {
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  return `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
-}
-
 const local: string[] = [];
 const endpoint = http.createServer((req, res) => {
   local.push(`${req.method} ${req.url}`);
@@ -69,45 +69,20 @@ proxy.on("connect", (req, socket) => {
   socket.on("error", () => {});
   socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
 });
-const url = await listen(endpoint);
-const proxyUrl = await listen(proxy);
+const url = `http://127.0.0.1:${await listen(endpoint)}`;
+const proxyUrl = `http://127.0.0.1:${await listen(proxy)}`;
 const fill = (text: string) => text.replaceAll("{url}", url);
 
 const home = await fs.mkdtemp(path.join(os.tmpdir(), "logger-probe-"));
-async function write(file: string, value: unknown): Promise<void> {
-  const dest = path.join(home, file);
-  await fs.mkdir(path.dirname(dest), { recursive: true });
-  await fs.writeFile(dest, JSON.stringify(value));
-}
 const key = "sk-local-probe";
-await write(".codex/auth.json", { OPENAI_API_KEY: key });
+await writeCodexLogin(home, key);
 // OpenCode sends nothing for a model it does not know; use <provider>/probe.
 const models = { probe: { name: "probe", limit: { context: 32000, output: 1024 } } };
-await write(".config/opencode/opencode.json", {
+await writeHomeFile(home, ".config/opencode/opencode.json", {
   provider: { anthropic: { models }, openai: { models } },
 });
 
-const env: NodeJS.ProcessEnv = {
-  PATH: (await binDirectory()) + path.delimiter + process.env.PATH,
-  HOME: home,
-  CODEX_HOME: path.join(home, ".codex"),
-  PI_CODING_AGENT_DIR: path.join(home, ".pi/agent"),
-  XDG_CONFIG_HOME: path.join(home, ".config"),
-  XDG_DATA_HOME: path.join(home, ".local/share"),
-  XDG_CACHE_HOME: path.join(home, ".cache"),
-  XDG_STATE_HOME: path.join(home, ".local/state"),
-  ANTHROPIC_API_KEY: key,
-  OPENAI_API_KEY: key,
-  HTTPS_PROXY: proxyUrl,
-  HTTP_PROXY: proxyUrl,
-  NO_PROXY: "127.0.0.1,localhost",
-  OPENCODE_DISABLE_MODELS_FETCH: "1",
-  DISABLE_TELEMETRY: "1",
-  DISABLE_AUTOUPDATER: "1",
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-  TERM: "dumb",
-  NO_COLOR: "1",
-};
+const env = agentEnvironment({ home, bin: await binDirectory(), key, proxy: proxyUrl });
 for (const pair of input.slice(0, split - 1)) {
   const equals = pair.indexOf("=");
   assert(equals > 0, usage);
@@ -125,26 +100,18 @@ const child = spawn(command[0], command.slice(1), {
   detached: true,
   stdio: ["ignore", "inherit", "inherit"],
 });
-// Kill the whole group, so helpers the agent leaves behind cannot keep this open.
-function stop(): void {
-  try {
-    if (child.pid) process.kill(-child.pid, "SIGKILL");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-  }
-}
 let timedOut = false;
 const timer = setTimeout(() => {
   timedOut = true;
-  stop();
+  stopProcessGroup(child.pid);
 }, TIMEOUT_MS);
 process.once("SIGINT", () => {
-  stop();
+  stopProcessGroup(child.pid);
   process.exit(130);
 });
 const [code] = await once(child, "exit");
 clearTimeout(timer);
-stop();
+stopProcessGroup(child.pid);
 await fs.rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
 function summary(lines: string[]): string {

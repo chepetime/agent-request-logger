@@ -1,9 +1,9 @@
+import { type Captures, createCaptures } from "./captures.js";
 import type { StartOptions } from "./cli.js";
 import { formatError, LoggerError } from "./errors.js";
 import { createGateway, type Gateway } from "./gateway.js";
 import { detectInstalled } from "./installed.js";
 import { readPreference, writePreference } from "./preferences.js";
-import { ReviewSession } from "./review.js";
 import { resolveTarget, type Target } from "./targets.js";
 import { choose } from "./wizard.js";
 
@@ -19,25 +19,26 @@ export async function start(options: StartOptions): Promise<void> {
   if (!target) return;
 
   const report = (error: unknown) => console.error(formatError(error, options.debug));
-  const review = options.review
-    ? new ReviewSession(options.logDir, target.name, (error) =>
-        report(new LoggerError("CAPTURE_FAILED", "Could not update the review file.", error)),
-      )
-    : undefined;
+  const captures = createCaptures({
+    directory: options.logDir,
+    agent: target.name,
+    review: options.review,
+    onReviewError: (error) =>
+      report(new LoggerError("CAPTURE_FAILED", "Could not update the review file.", error)),
+    onNewReview: (file) => console.log(`The review continues in ${file}`),
+  });
   const gateway = createGateway({
     target,
     directory: options.logDir,
     override: options.testUpstream,
-    onCapture: (file, exchange) => {
-      console.log(`Captured ${file}`);
-      void review?.add(exchange, file);
-    },
+    save: captures.save,
+    onCapture: (file) => console.log(`Captured ${file}`),
     onError: report,
   });
   await listen(gateway, options.port);
-  await review?.start();
-  printInstructions(target, options, review?.file);
-  await stopOnSignal(gateway, review);
+  const reviewFile = await captures.start();
+  printInstructions(target, options, reviewFile);
+  await stopOnSignal(gateway, captures);
 }
 
 async function selectTarget(options: StartOptions): Promise<Target | undefined> {
@@ -93,7 +94,7 @@ async function listen(gateway: Gateway, port: number): Promise<void> {
   });
 }
 
-function stopOnSignal(gateway: Gateway, review?: ReviewSession): Promise<void> {
+function stopOnSignal(gateway: Gateway, captures: Captures): Promise<void> {
   return new Promise((resolve) => {
     const stop = (signal: NodeJS.Signals) => {
       process.off("SIGINT", stop);
@@ -108,10 +109,10 @@ function stopOnSignal(gateway: Gateway, review?: ReviewSession): Promise<void> {
       timeout.unref();
       void gateway
         .close()
-        .then(() => review?.flush())
+        .then(() => captures.close())
         .then(() => {
           clearTimeout(timeout);
-          if (review) console.log(`Review: ${review.file}`);
+          if (captures.reviewFile) console.log(`Review: ${captures.reviewFile}`);
           resolve();
         });
     };

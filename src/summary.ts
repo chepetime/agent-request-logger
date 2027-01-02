@@ -1,5 +1,5 @@
 import type { Exchange } from "./capture.js";
-import { fingerprint, messageList, toolName } from "./conversation.js";
+import { asText, fingerprint, messageList, toolName } from "./conversation.js";
 import { decodeResponse, parseJson, requestText } from "./response-decoder.js";
 
 export const SUMMARY_SCHEMA_VERSION = 1;
@@ -70,8 +70,11 @@ const field = (value: unknown, name: string): unknown =>
 
 // A stream repeats or grows its counts in later events, so the largest is the final one.
 function largest(values: unknown[]): number | null {
-  const counts = values.filter((value) => typeof value === "number");
-  return counts.length ? Math.max(...counts) : null;
+  let result: number | null = null;
+  for (const value of values) {
+    if (typeof value === "number" && (result === null || value > result)) result = value;
+  }
+  return result;
 }
 
 /** Pure: give both providers' usage one meaning. A count that was not reported stays null. */
@@ -138,7 +141,7 @@ function requestParts(exchange: Exchange, encoding: string) {
     tools: tools?.map((tool: unknown) => ({ name: toolName(tool), ...part(tool) })) ?? null,
     messages:
       messages?.map((message) => ({
-        role: String(field(message, "role") ?? field(message, "type") ?? "unknown"),
+        role: asText(field(message, "role") ?? field(message, "type") ?? "unknown"),
         ...part(message),
       })) ?? null,
   };
@@ -156,7 +159,7 @@ function responseParts(exchange: Exchange, encoding: string) {
     responseDecoded,
     stopReason,
     tokens,
-    toolCalls: responseDecoded ? response.tools.map((tool) => String(tool.name)) : null,
+    toolCalls: responseDecoded ? response.tools.map((tool) => asText(tool.name)) : null,
   };
 }
 

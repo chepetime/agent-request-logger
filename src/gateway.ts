@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, type Hash, randomUUID } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { performance } from "node:perf_hooks";
@@ -13,6 +13,8 @@ export interface GatewayOptions {
   override?: URL;
   /** Bytes kept per request or response body for captures. Traffic is never cut. */
   maxCaptureBytes?: number;
+  /** Write one capture and return its file. Defaults to writing on this thread. */
+  save?: (exchange: Exchange) => Promise<string>;
   /** Called after a capture's files are written, with the exchange they describe. */
   onCapture?: (file: string, exchange: Exchange) => void;
   onError?: (error: Error) => void;
@@ -35,7 +37,7 @@ interface ForwardingContext {
   maxCaptureBytes: number;
   /** Exchanges whose client response has not closed yet. */
   open: Set<Promise<void>>;
-  record: (exchange: Exchange) => void;
+  record: (exchange: Exchange, requestDigest: string) => void;
   report: (error: Error) => void;
 }
 
@@ -44,8 +46,13 @@ class BodyCopy {
   private readonly chunks: Buffer[] = [];
   private size = 0;
   truncated = false;
-  constructor(private readonly limit: number) {}
+  constructor(
+    private readonly limit: number,
+    /** Hashes every byte, including those past the limit, as it passes. */
+    private readonly hash?: Hash,
+  ) {}
   add(chunk: Buffer | string): void {
+    this.hash?.update(chunk);
     if (this.truncated) return;
     const bytes = Buffer.from(chunk);
     const room = this.limit - this.size;
@@ -57,6 +64,9 @@ class BodyCopy {
     }
     this.chunks.push(bytes);
     this.size += bytes.length;
+  }
+  digest(): string {
+    return this.hash?.digest("base64") ?? "";
   }
   bytes(): Buffer {
     return Buffer.concat(this.chunks);
@@ -74,14 +84,18 @@ const HOP_HEADERS = [
   "upgrade",
 ];
 
-function transportHeaders(input: http.IncomingHttpHeaders): http.OutgoingHttpHeaders {
-  const result = { ...input };
+// Works on the raw list: Node's parsed headers merge or drop repeated names.
+function transportHeaders(message: http.IncomingMessage, replaced: string[] = []): string[] {
   // Connection may name additional headers that are valid only on this hop.
-  const named = String(input.connection ?? "")
+  const named = String(message.headers.connection ?? "")
     .split(",")
     .map((name) => name.trim().toLowerCase());
-  for (const name of [...HOP_HEADERS, ...named]) delete result[name];
-  delete result.host;
+  const dropped = new Set([...HOP_HEADERS, ...named, ...replaced]);
+  const raw = message.rawHeaders;
+  const result: string[] = [];
+  for (let index = 0; index < raw.length; index += 2) {
+    if (!dropped.has(raw[index].toLowerCase())) result.push(raw[index], raw[index + 1]);
+  }
   return result;
 }
 
@@ -106,11 +120,13 @@ function createRecorder(
   const recent = new Map<string, number[]>();
   const windowMs = 2000;
   const captureLimit = 20;
+  const save = options.save ?? ((exchange) => saveExchange(options.directory, exchange));
 
-  return (exchange) => {
+  return (exchange, requestDigest) => {
     if (!isModelRequest(exchange)) return;
     const now = Date.now();
-    const signature = `${exchange.method} ${exchange.url} ${exchange.status}`;
+    // The body is part of the identity: parallel agents share a URL and status.
+    const signature = `${exchange.method} ${exchange.url} ${exchange.status} ${requestDigest}`;
     const times = (recent.get(signature) ?? []).filter((time) => now - time < windowMs);
     times.push(now);
     recent.set(signature, times.slice(-(captureLimit + 1)));
@@ -121,7 +137,7 @@ function createRecorder(
     // the agent, including a failing response the agent is retrying rapidly.
     if (times.length > captureLimit) return;
 
-    const write: Promise<void> = saveExchange(options.directory, exchange)
+    const write: Promise<void> = save(exchange)
       .then((file) => options.onCapture?.(file, exchange))
       .catch((error) =>
         report(
@@ -184,11 +200,14 @@ function forwardRequest(
   const requestId = randomUUID();
   const method = incoming.method ?? "GET";
   const url = requestPath(context.target.upstream, incoming.url ?? "/");
-  const headers = transportHeaders(incoming.headers);
+  const headers = transportHeaders(incoming, ["host", "accept-encoding"]);
   // Ask for plain SSE, but never change the request body's content encoding.
-  headers["accept-encoding"] = "identity";
+  headers.push("Host", context.upstream.host, "Accept-Encoding", "identity");
+  // A body of unknown length needs its framing restated, or Node sends a GET,
+  // DELETE, or OPTIONS body unframed.
+  if (incoming.headers["transfer-encoding"]) headers.push("Transfer-Encoding", "chunked");
 
-  const requestBody = new BodyCopy(context.maxCaptureBytes);
+  const requestBody = new BodyCopy(context.maxCaptureBytes, createHash("sha1"));
   const send = context.upstream.protocol === "https:" ? https.request : http.request;
   let failed = false;
   let responseComplete = false;
@@ -208,30 +227,33 @@ function forwardRequest(
 
   function handleResponse(response: http.IncomingMessage): void {
     const responseBody = new BodyCopy(context.maxCaptureBytes);
-    outgoing.writeHead(response.statusCode ?? 502, transportHeaders(response.headers));
+    outgoing.writeHead(response.statusCode ?? 502, transportHeaders(response));
     response.on("data", (chunk) => responseBody.add(chunk));
     response.on("error", fail);
     const recordResponse = () => {
       if (responseComplete) return;
       responseComplete = true;
-      context.record({
-        requestId,
-        startedAt,
-        agent: context.target.name,
-        provider: context.target.upstream.hostname,
-        protocol: context.target.protocol,
-        method,
-        url,
-        status: response.statusCode ?? 502,
-        headers: incoming.headers,
-        request: requestBody.bytes(),
-        response: responseBody.bytes(),
-        requestTruncated: requestBody.truncated,
-        responseTruncated: responseBody.truncated,
-        responseEncoding: String(response.headers["content-encoding"] ?? ""),
-        elapsedMs: Math.round(performance.now() - started),
-        responseIncomplete: clientClosed,
-      });
+      context.record(
+        {
+          requestId,
+          startedAt,
+          agent: context.target.name,
+          provider: context.target.upstream.hostname,
+          protocol: context.target.protocol,
+          method,
+          url,
+          status: response.statusCode ?? 502,
+          headers: incoming.headers,
+          request: requestBody.bytes(),
+          response: responseBody.bytes(),
+          requestTruncated: requestBody.truncated,
+          responseTruncated: responseBody.truncated,
+          responseEncoding: String(response.headers["content-encoding"] ?? ""),
+          elapsedMs: Math.round(performance.now() - started),
+          responseIncomplete: clientClosed,
+        },
+        requestBody.digest(),
+      );
     };
     savePartialResponse = recordResponse;
     response.on("end", recordResponse);

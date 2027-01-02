@@ -1,4 +1,5 @@
 import * as zlib from "node:zlib";
+import { asText } from "./conversation.js";
 import type { Protocol } from "./targets.js";
 
 interface ToolCall {
@@ -137,19 +138,19 @@ function appendUsage(result: Conversation, event: any): void {
 function appendAnthropic(result: Conversation, event: any): void {
   setStop(result, event.delta?.stop_reason ?? event.stop_reason);
   if (event.type === "content_block_start" && event.content_block?.type === "tool_use") {
-    result.tools.set(String(event.index), { name: event.content_block.name, arguments: "" });
+    result.tools.set(asText(event.index), { name: event.content_block.name, arguments: "" });
   }
-  if (event.delta?.text) result.text += event.delta.text;
-  if (event.delta?.thinking) result.reasoning += event.delta.thinking;
-  if (event.delta?.partial_json) {
-    const tool = result.tools.get(String(event.index));
+  if (typeof event.delta?.text === "string") result.text += event.delta.text;
+  if (typeof event.delta?.thinking === "string") result.reasoning += event.delta.thinking;
+  if (typeof event.delta?.partial_json === "string") {
+    const tool = result.tools.get(asText(event.index));
     if (tool) tool.arguments += event.delta.partial_json;
   }
 
   // A non-streaming Messages response carries complete blocks instead of deltas.
   for (const block of array(event.content)) {
-    if (block?.type === "text") result.text += block.text ?? "";
-    if (block?.type === "thinking") result.reasoning += block.thinking ?? "";
+    if (block?.type === "text") result.text += asText(block.text);
+    if (block?.type === "thinking") result.reasoning += asText(block.thinking);
     if (block?.type === "tool_use") {
       result.tools.set(block.id, { name: block.name, arguments: JSON.stringify(block.input) });
     }
@@ -157,8 +158,9 @@ function appendAnthropic(result: Conversation, event: any): void {
 }
 
 function appendOpenAI(result: Conversation, event: any, streaming: boolean): void {
-  if (event.type === "response.output_text.delta") result.text += event.delta ?? "";
-  if (event.type === "response.reasoning_summary_text.delta") result.reasoning += event.delta ?? "";
+  if (event.type === "response.output_text.delta") result.text += asText(event.delta);
+  if (event.type === "response.reasoning_summary_text.delta")
+    result.reasoning += asText(event.delta);
   if (event.type === "response.output_item.added" && event.item?.type === "function_call") {
     result.tools.set(event.item.id, {
       name: event.item.name,
@@ -167,7 +169,7 @@ function appendOpenAI(result: Conversation, event: any, streaming: boolean): voi
   }
   if (event.type === "response.function_call_arguments.delta") {
     const tool = result.tools.get(event.item_id);
-    if (tool) tool.arguments += event.delta ?? "";
+    if (tool) tool.arguments += asText(event.delta);
   }
 
   for (const choice of array(event.choices)) {
@@ -188,14 +190,14 @@ function appendOpenAI(result: Conversation, event: any, streaming: boolean): voi
 
 function appendChatMessage(result: Conversation, message: any): void {
   if (typeof message?.content === "string") result.text += message.content;
-  if (message?.reasoning_content) result.reasoning += message.reasoning_content;
+  result.reasoning += asText(message?.reasoning_content);
   for (const call of array(message?.tool_calls)) {
     if (!call || typeof call !== "object") continue;
     // Stream fragments identify a call by index; complete messages use an ID.
-    const key = String(call.index ?? call.id);
+    const key = asText(call.index ?? call.id);
     const tool = result.tools.get(key) ?? { name: "", arguments: "" };
-    tool.name += call.function?.name ?? "";
-    tool.arguments += call.function?.arguments ?? "";
+    tool.name += asText(call.function?.name);
+    tool.arguments += asText(call.function?.arguments);
     result.tools.set(key, tool);
   }
 }
@@ -203,7 +205,7 @@ function appendChatMessage(result: Conversation, message: any): void {
 function appendCompletedOutput(result: Conversation, output: unknown): void {
   for (const item of array(output)) {
     for (const content of array(item?.content)) {
-      if (content?.type === "output_text") result.text += content.text ?? "";
+      if (content?.type === "output_text") result.text += asText(content.text);
     }
     if (item?.type === "function_call") {
       result.tools.set(item.id, { name: item.name, arguments: item.arguments });

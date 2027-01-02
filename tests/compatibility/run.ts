@@ -5,7 +5,6 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import http from "node:http";
-import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -14,6 +13,13 @@ import { shellArgument } from "../../src/agent-setup.js";
 import { createGateway } from "../../src/gateway.js";
 import { ReviewSession } from "../../src/review.js";
 import { type Choice, resolveTarget } from "../../src/targets.js";
+import {
+  agentEnvironment,
+  listen,
+  stopProcessGroup,
+  writeCodexLogin,
+  writeHomeFile,
+} from "./isolation.js";
 
 const execute = promisify(execFile);
 const root = path.resolve(".cache/agents");
@@ -60,22 +66,9 @@ const routes: Route[] = [
   custom("opencode", "openai"),
   { ...custom("opencode", "openai"), v2: true },
 ];
-async function listen(server: http.Server): Promise<number> {
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  return (server.address() as net.AddressInfo).port;
-}
 async function close(server: http.Server): Promise<void> {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
-}
-function stopProcessGroup(pid: number | undefined): void {
-  if (!pid) return;
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-  }
 }
 // AGENT_VERSIONS=latest checks the newest releases instead of the pins, so a
 // scheduled run can warn about upstream agent changes before users hit them.
@@ -347,18 +340,14 @@ async function writeOpenCodeModels(home: string, choice: Route): Promise<void> {
       },
     },
   };
-  const dest = path.join(home, ".config/opencode/opencode.json");
-  await fs.mkdir(path.dirname(dest), { recursive: true });
-  await fs.writeFile(dest, JSON.stringify(config));
+  await writeHomeFile(home, ".config/opencode/opencode.json", config);
 }
 /** Pi only needs a well-formed token to send ChatGPT subscription requests. */
 async function writeChatGptLogin(home: string): Promise<void> {
   const claims = { "https://api.openai.com/auth": { chatgpt_account_id: "test-account" } };
   const access = `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.e30`;
   const login = { type: "oauth", access, refresh: key, expires: Date.now() + 86_400_000 };
-  const dest = path.join(home, ".pi/agent/auth.json");
-  await fs.mkdir(path.dirname(dest), { recursive: true });
-  await fs.writeFile(dest, JSON.stringify({ "openai-codex": login }));
+  await writeHomeFile(home, ".pi/agent/auth.json", { "openai-codex": login });
 }
 function piModel(choice: Route): string[] {
   // The custom command already selects its model.
@@ -395,13 +384,7 @@ async function run(choice: Route): Promise<void> {
   let success = false;
   let stopService: (() => Promise<unknown>) | undefined;
   try {
-    if (agent === "codex") {
-      await fs.mkdir(path.join(home, ".codex"), { recursive: true });
-      await fs.writeFile(
-        path.join(home, ".codex/auth.json"),
-        JSON.stringify({ OPENAI_API_KEY: key }),
-      );
-    }
+    if (agent === "codex") await writeCodexLogin(home, key);
     if (agent === "pi" && choice.provider === "codex") await writeChatGptLogin(home);
     if (agent === "opencode") await writeOpenCodeModels(home, choice);
     const prompt = "Reply with a greeting.";
@@ -428,30 +411,8 @@ async function run(choice: Route): Promise<void> {
                 prompt,
               ]
             : ["-p", prompt];
-    const env = {
-      PATH: bin + path.delimiter + process.env.PATH,
-      HOME: home,
-      CODEX_HOME: path.join(home, ".codex"),
-      PI_CODING_AGENT_DIR: path.join(home, ".pi/agent"),
-      XDG_CONFIG_HOME: path.join(home, ".config"),
-      XDG_DATA_HOME: path.join(home, ".local/share"),
-      XDG_CACHE_HOME: path.join(home, ".cache"),
-      XDG_STATE_HOME: path.join(home, ".local/state"),
-      ANTHROPIC_API_KEY: key,
-      OPENAI_API_KEY: key,
-      TERM: "dumb",
-      NO_COLOR: "1",
-      OPENCODE_DISABLE_MODELS_FETCH: "1",
-      DISABLE_TELEMETRY: "1",
-      DISABLE_AUTOUPDATER: "1",
-      DISABLE_ERROR_REPORTING: "1",
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      // A routing bug must fail the test rather than reach a real provider, so
-      // everything but loopback goes to a proxy that is not there.
-      HTTPS_PROXY: "http://127.0.0.1:1",
-      HTTP_PROXY: "http://127.0.0.1:1",
-      NO_PROXY: "127.0.0.1,localhost",
-    };
+    // Nothing listens on the proxy port, so outside traffic fails the test.
+    const env = agentEnvironment({ home, bin, key, proxy: "http://127.0.0.1:1" });
     // A service that is already running never sees the printed variable, so the
     // command has to work around it.
     if (choice.v2) stopService = await startService(bin, env, scratch);
@@ -468,9 +429,7 @@ async function run(choice: Route): Promise<void> {
     child.stderr.on("data", (chunk) => {
       output += chunk;
     });
-    const timeout = setTimeout(() => {
-      if (child.pid) process.kill(-child.pid, "SIGKILL");
-    }, 90_000);
+    const timeout = setTimeout(() => stopProcessGroup(child.pid), 90_000);
     let exit: number | null;
     try {
       [exit] = await once(child, "exit");

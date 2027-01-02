@@ -55,6 +55,10 @@ so development tooling does not become a consumer requirement.
   binaries, with a background service already running). Live providers, subscriptions, and
   Copilot login remain manual checks.
 
+Property tests in `tests/unit/invariants.test.ts` check the invariants in
+[architecture](architecture.md#invariants) against generated input. When one
+fails, keep the fix's counterexample as a case if the generator rarely finds it.
+
 ## Adding a test
 
 Extend an existing scenario when it can demonstrate the regression clearly.

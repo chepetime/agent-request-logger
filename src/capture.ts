@@ -27,10 +27,10 @@ export interface Exchange {
   requestTruncated?: boolean;
   responseTruncated?: boolean;
 }
-// Names are matched as whole dash-separated words, so "x-auth-token" and
-// "x-goog-api-key" are hidden while "anthropic-beta" and "session_id" remain.
+// Names are matched as whole words, so "x-auth-token" and "x_api_key" are hidden
+// while "anthropic-beta" and "session_id" remain.
 const credentialHeader =
-  /(?:^|-)(?:authorization|auth|api-?key|apikey|token|secret|password|cookie|signature|credential|credentials)(?:-|$)/i;
+  /(?:^|[-_])(?:authorization|auth|api[-_]?key|token|secret|password|cookie|signature|credentials?)(?:[-_]|$)/i;
 export function isCredentialHeader(name: string): boolean {
   return credentialHeader.test(name);
 }
@@ -42,11 +42,28 @@ export function safeHeaders(headers: IncomingHttpHeaders): IncomingHttpHeaders {
     ]),
   );
 }
+// Short query names that carry credentials (Google's ?key=, signed URLs' ?sig=).
+const credentialParameter = /^(?:key|sig)$/i;
+function safeUrl(url: string): string {
+  return url.replaceAll(/([?&])([^=&]+)=[^&]*/g, (whole, separator, name) => {
+    let decoded = name;
+    try {
+      decoded = decodeURIComponent(name);
+    } catch {
+      /* A malformed escape is matched as written. */
+    }
+    return isCredentialHeader(decoded) || credentialParameter.test(decoded)
+      ? `${separator}${name}=[REDACTED]`
+      : whole;
+  });
+}
 function code(value: unknown): string {
   const text = typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? "null");
   // Captured prompts may contain Markdown fences of their own. The enclosing
   // fence must be longer or the rest of the capture would render incorrectly.
-  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((match) => match[0].length));
+  // A loop, not Math.max(...): long sessions hold more runs than the stack takes.
+  let longest = 2;
+  for (const [run] of text.matchAll(/`{3,}/g)) longest = Math.max(longest, run.length);
   const delimiter = "`".repeat(longest + 1);
   return `${delimiter}\n${text}\n${delimiter}`;
 }
@@ -78,7 +95,7 @@ export function markdown(exchange: Exchange): string {
     [
       exchange.agent,
       `Request: ${exchange.requestId ?? "unassigned"}`,
-      `${exchange.method} ${exchange.url} → ${exchange.status} (${exchange.elapsedMs} ms)`,
+      `${exchange.method} ${safeUrl(exchange.url)} → ${exchange.status} (${exchange.elapsedMs} ms)`,
       ...notes.map((note) => `> ${note}`),
     ].join("\n\n"),
     `## Request headers\n\n${code(safeHeaders(exchange.headers))}`,
