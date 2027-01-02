@@ -6,12 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-02
+
 ### Changed
 
-- Setup is now verified against Claude Code 2.1.358, Codex 0.180.0, OpenCode
-  1.19.6 and 2.7.0, and Pi 1.12.0 (`@earendil-works/pi-coding-agent`).
-- The [agent setup guide](docs/agents.md) explains that OpenCode 2.x needs the
-  printed provider options in its config file.
+- OpenCode and Pi setups are now one command for one run. Nothing needs to be
+  merged into their configuration files. Remove settings you merged for an
+  earlier version, or they keep pointing at the logger after it stops.
+- Pi is routed by an extension shipped with the logger. Its ChatGPT route no
+  longer needs the SSE transport setting.
+- Setup is verified against Claude Code 2.1.358, Codex 0.180.0, OpenCode 1.19.6
+  and 2.7.0, and Pi 1.12.0 (`@earendil-works/pi-coding-agent`).
+
+### Fixed
+
+- OpenCode 2.x requests no longer bypass the logger. The command uses the
+  configuration variable, which 2.x reads, and adds `--standalone` so a running
+  background service is not used.
 
 ## [0.3.0] - 2026-12-27
 
@@ -105,7 +116,8 @@ All notable changes to this project are documented here. The format follows
 - First release: local logging proxy for Claude Code, Codex, GitHub Copilot
   CLI, OpenCode, and Pi, with Markdown captures and raw body files.
 
-[Unreleased]: https://github.com/chepetime/agent-request-logger/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/chepetime/agent-request-logger/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/chepetime/agent-request-logger/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/chepetime/agent-request-logger/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/chepetime/agent-request-logger/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/chepetime/agent-request-logger/compare/v0.2.0...v0.2.1

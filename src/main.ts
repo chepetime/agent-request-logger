@@ -1,6 +1,7 @@
 import type { StartOptions } from "./cli.js";
 import { formatError, LoggerError } from "./errors.js";
 import { createGateway, type Gateway } from "./gateway.js";
+import { detectInstalled } from "./installed.js";
 import { readPreference, writePreference } from "./preferences.js";
 import { ReviewSession } from "./review.js";
 import { resolveTarget, type Target } from "./targets.js";
@@ -45,7 +46,7 @@ async function selectTarget(options: StartOptions): Promise<Target | undefined> 
   const saved = options.force ? undefined : await readPreference(options.preferenceFile);
   if (saved) {
     try {
-      return resolveTarget(saved, options.port);
+      return resolveTarget(saved, options.port, await detectInstalled(saved.agent));
     } catch (error) {
       console.warn(
         formatError(
@@ -61,7 +62,8 @@ async function selectTarget(options: StartOptions): Promise<Target | undefined> 
 
   const selected = await choose(options.force || !!saved);
   if (!selected) return;
-  const target = resolveTarget(selected.choice, options.port);
+  const installed = await detectInstalled(selected.choice.agent);
+  const target = resolveTarget(selected.choice, options.port, installed);
   if (selected.remember) {
     try {
       await writePreference(options.preferenceFile, selected.choice);
@@ -128,7 +130,6 @@ function printInstructions(target: Target, options: StartOptions, reviewFile?: s
     );
   }
   if (options.testUpstream) console.log(`TEST UPSTREAM OVERRIDE: ${options.testUpstream}`);
-  for (const file of target.files) console.log(`\nMerge into ${file.path}:\n${file.content}`);
   console.log(`\nRun in another terminal:\n\n${target.command}\n`);
   for (const hint of target.hints) console.log(hint);
   console.log("\nCtrl+C stops the logger. Use --force to choose another setup.");

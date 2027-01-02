@@ -58,8 +58,8 @@ Requires **Node.js 22.15 or newer** and an installed, signed-in coding agent.
 5. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the logger terminal. Open streams are
    saved before it exits.
 
-Generated commands use bash or zsh syntax. Some setups also print a JSON
-snippet to merge into the agent's configuration file. See
+Generated commands use bash or zsh syntax and apply to that one run, so no agent
+configuration files need editing. See
 [agent setup](https://github.com/chepetime/agent-request-logger/blob/main/docs/agents.md)
 for every agent and provider.
 

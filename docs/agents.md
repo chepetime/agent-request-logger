@@ -1,26 +1,29 @@
 # Agent setup
 
-Choose your agent and provider in the logger, then follow the command and
-configuration instructions it prints. Install and authenticate the agent
-separately. Use bash or zsh for the generated commands.
+Choose your agent and provider in the logger, then run the command it prints.
+No agent configuration files need editing: each command applies to that one run.
+Install and authenticate the agent separately. Use bash or zsh for the generated
+commands.
 
-| Agent              | Provider choices                           | Configuration                                                    |
-| ------------------ | ------------------------------------------ | ---------------------------------------------------------------- |
-| Claude Code        | Anthropic API or Claude subscription       | An environment override; tool search remains enabled             |
-| Codex              | OpenAI API key or ChatGPT subscription     | A configuration override for the current invocation              |
-| GitHub Copilot CLI | GitHub subscription                        | An API URL environment override                                  |
-| OpenCode           | Anthropic or OpenAI API key                | An environment override, with provider configuration when needed |
-| Pi                 | Anthropic, OpenAI, or ChatGPT subscription | Provider overrides in `~/.pi/agent/models.json`                  |
+| Agent              | Provider choices                           | What the command sets                                |
+| ------------------ | ------------------------------------------ | ---------------------------------------------------- |
+| Claude Code        | Anthropic API or Claude subscription       | An environment override; tool search remains on      |
+| Codex              | OpenAI API key or ChatGPT subscription     | A configuration flag                                 |
+| GitHub Copilot CLI | GitHub subscription                        | An API URL environment override                      |
+| OpenCode           | Anthropic or OpenAI API key                | `OPENCODE_CONFIG_CONTENT`                            |
+| Pi                 | Anthropic, OpenAI, or ChatGPT subscription | An extension shipped with the logger, loaded by `-e` |
 
-Merge printed file settings into your existing configuration. Pi's ChatGPT
-route also prints SSE transport settings for `~/.pi/agent/settings.json`.
-OpenCode's OpenAI route expects an API key; its ChatGPT subscription route
-is not covered.
+OpenCode's OpenAI route expects an API key; its ChatGPT subscription route is
+not covered. The logger runs `opencode --version` and adds `--standalone` for
+2.x, whose background service would otherwise send requests past the logger. If
+your terminals use different OpenCode versions, check that the flag matches.
 
-OpenCode 2.x ignores `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`. Merge the
-printed provider options into `~/.config/opencode/opencode.json`, otherwise its
-requests go straight to the provider and nothing is captured. Start it with
-`opencode --standalone` so an already running background service is not used.
+Pi logs only the provider you chose. If it starts on another one, switch with
+`/model`.
+
+If an earlier version had you merge settings into `opencode.json`, Pi's
+`models.json`, or Pi's `settings.json`, remove them: they still point at the
+logger after it stops.
 
 ## Custom providers
 
@@ -38,9 +41,8 @@ ID. The wizard tries an unauthenticated `/v1/models` listing; you can choose a
 listed model or enter one manually. Manual entry also works when discovery is
 unavailable or requires authentication.
 
-OpenCode uses temporary provider configuration for its custom OpenAI route.
-Pi prints a provider model override containing your selected model; that
-replaces the provider's built-in model list.
+OpenCode uses a temporary provider for its custom OpenAI route. Pi's command
+registers your model for that run and selects it.
 
 ## Troubleshooting
 

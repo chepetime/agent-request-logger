@@ -1,4 +1,4 @@
-import { buildAgentSetup } from "./agent-setup.js";
+import { buildAgentSetup, type Installed } from "./agent-setup.js";
 
 export type Protocol = "anthropic" | "openai" | "raw";
 export type AgentId = "claude-code" | "codex" | "copilot" | "opencode" | "pi";
@@ -9,16 +9,11 @@ export interface Choice {
   customRenderer?: Protocol;
   customModel?: string;
 }
-export interface SetupFile {
-  path: string;
-  content: string;
-}
 export interface Target {
   name: string;
   upstream: URL;
   protocol: Protocol;
   command: string;
-  files: SetupFile[];
   hints: string[];
 }
 interface Route {
@@ -98,7 +93,7 @@ export function needsModel(choice: Pick<Choice, "agent" | "provider" | "customRe
 /** Keep this free of network and filesystem work so saved and new choices
  * resolve the same way.
  */
-export function resolveTarget(choice: Choice, port: number): Target {
+export function resolveTarget(choice: Choice, port: number, installed: Installed = {}): Target {
   if (!isAgent(choice.agent)) {
     throw new Error("This saved agent is unavailable. Choose again with --force.");
   }
@@ -116,6 +111,7 @@ export function resolveTarget(choice: Choice, port: number): Target {
     protocol: selected.protocol,
     localUrl: `http://127.0.0.1:${port}`,
     model,
+    installed,
   });
   if (choice.provider === "custom") {
     setup.hints.push(

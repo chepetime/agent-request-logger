@@ -13,6 +13,7 @@ flowchart TD
   main --> wizard[wizard.ts]
   main --> prefs[preferences.ts]
   main --> targets[targets.ts]
+  main --> installed[installed.ts]
   main --> gateway[gateway.ts]
   wizard --> discovery[model-discovery.ts]
   wizard --> targets
@@ -39,7 +40,9 @@ flowchart TD
 | `src/wizard.ts`               | Interactive questions and cancellation.                                         |
 | `src/preferences.ts`          | Launch-relative paths and the remembered choice (atomic writes).                |
 | `src/targets.ts`              | Agent and provider catalogue, URL validation, and route resolution.             |
-| `src/agent-setup.ts`          | Launch commands and configuration snippets for each agent.                      |
+| `src/agent-setup.ts`          | Launch commands for each agent.                                                 |
+| `src/installed.ts`            | Reads the local agent version when a command depends on it.                     |
+| `extensions/pi.js`            | Pi extension that points one run at the logger.                                 |
 | `src/model-discovery.ts`      | Optional `/v1/models` listing for custom providers.                             |
 | `src/gateway.ts`              | HTTP forwarding, stream lifecycle, bounded body copies, capture scheduling.     |
 | `src/review.ts`               | The session review index: per-request summaries, prompt deduplication, framing. |
@@ -55,7 +58,7 @@ flowchart TD
    Unknown flags fail. Nothing else in the program reads `process.argv` or
    configuration environment variables.
 2. `main.ts` loads the saved choice or runs the wizard, then resolves a
-   `Target`: upstream URL, wire protocol, launch command, and config files.
+   `Target`: upstream URL, wire protocol, launch command, and hints.
 3. `createGateway` returns a `Gateway` with `server`, `flush()`, and
    `close()`. The server listens on `127.0.0.1` only.
 4. For each request, the gateway removes hop-by-hop headers, asks for an

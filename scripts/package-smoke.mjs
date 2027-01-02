@@ -14,6 +14,7 @@ try {
     execFileSync("pnpm", ["pack", "--json", "--pack-destination", scratch], { encoding: "utf8" }),
   );
   assert(packed.files.some((f) => f.path === "dist/main.js"));
+  assert(packed.files.some((f) => f.path === "extensions/pi.js"));
   assert(packed.files.some((f) => f.path === "docs/agents.md"));
   assert(packed.files.some((f) => f.path === "LICENSE"));
   assert(

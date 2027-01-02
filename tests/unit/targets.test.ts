@@ -6,9 +6,7 @@ it("routes every retained provider through the selected local port", () => {
     for (const provider of Object.keys(entry.routes)) {
       const target = resolveTarget({ agent: agent as Choice["agent"], provider }, 9876);
       expect(target.upstream.protocol).toBe("https:");
-      expect([target.command, ...target.files.map((file) => file.content)].join(" ")).toContain(
-        "9876",
-      );
+      expect(target.command).toContain("9876");
     }
 });
 
@@ -16,9 +14,21 @@ it("keeps the ChatGPT-specific paths distinct between agents", () => {
   expect(resolveTarget({ agent: "codex", provider: "chatgpt" }, 1234).command).toContain(
     "/backend-api/codex",
   );
-  const pi = resolveTarget({ agent: "pi", provider: "codex" }, 1234);
-  expect(pi.files[0].content).toContain("/backend-api");
-  expect(JSON.parse(pi.files[1].content)).toEqual({ transport: "sse" });
+  expect(resolveTarget({ agent: "pi", provider: "codex" }, 1234).command).toContain(
+    'http://127.0.0.1:1234/backend-api"',
+  );
+});
+
+it.each([
+  { openCodeMajor: 1, standalone: false, hinted: false },
+  { openCodeMajor: 2, standalone: true, hinted: false },
+  { openCodeMajor: undefined, standalone: false, hinted: true },
+])("avoids the background service for OpenCode $openCodeMajor", (expected) => {
+  const target = resolveTarget({ agent: "opencode", provider: "openai" }, 1234, {
+    openCodeMajor: expected.openCodeMajor,
+  });
+  expect(target.command.endsWith(" opencode --standalone")).toBe(expected.standalone);
+  expect(target.hints.join("\n").includes("--standalone")).toBe(expected.hinted);
 });
 
 it("rejects removed or unknown saved routes rather than changing providers", () => {
@@ -52,9 +62,7 @@ it("requires a real model choice for Pi custom endpoints", () => {
     },
     8787,
   );
-  expect(JSON.parse(target.files[0].content).providers.anthropic.models).toEqual([
-    { id: "local-model" },
-  ]);
+  expect(target.command).toContain("--model 'anthropic/local-model'");
 });
 
 it.each([

@@ -9,6 +9,7 @@ import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { zstdDecompressSync } from "node:zlib";
 import { shellArgument } from "../../src/agent-setup.js";
 import { createGateway } from "../../src/gateway.js";
 import { ReviewSession } from "../../src/review.js";
@@ -34,6 +35,16 @@ const openCode2 = {
   } as Record<string, string>,
 };
 type Route = Choice & { v2?: boolean };
+// The gateway override below stands in for the custom upstream.
+function custom(agent: "opencode" | "pi", customRenderer: "anthropic" | "openai"): Choice {
+  return {
+    agent,
+    provider: "custom",
+    customRenderer,
+    customBaseUrl: "http://upstream.invalid",
+    customModel: "logger-test-model",
+  };
+}
 const routes: Route[] = [
   { agent: "claude-code", provider: "anthropic" },
   { agent: "codex", provider: "openai" },
@@ -43,6 +54,11 @@ const routes: Route[] = [
   { agent: "opencode", provider: "openai", v2: true },
   { agent: "pi", provider: "anthropic" },
   { agent: "pi", provider: "openai" },
+  { agent: "pi", provider: "codex" },
+  custom("pi", "anthropic"),
+  custom("pi", "openai"),
+  custom("opencode", "openai"),
+  { ...custom("opencode", "openai"), v2: true },
 ];
 async function listen(server: http.Server): Promise<number> {
   server.listen(0, "127.0.0.1");
@@ -152,7 +168,10 @@ function provider(seen: Array<{ url: string; headers: http.IncomingHttpHeaders }
   return http.createServer(async (req, res) => {
     const buffers: Buffer[] = [];
     for await (const data of req) buffers.push(Buffer.from(data));
-    const body = JSON.parse(Buffer.concat(buffers).toString() || "{}");
+    let data = Buffer.concat(buffers);
+    // Pi compresses ChatGPT subscription requests.
+    if (req.headers["content-encoding"] === "zstd") data = zstdDecompressSync(data);
+    const body = JSON.parse(data.toString() || "{}");
     seen.push({ url: req.url!, headers: req.headers });
     const url = req.url!.split("?")[0];
     if (url.endsWith("/count_tokens")) {
@@ -297,6 +316,57 @@ function provider(seen: Array<{ url: string; headers: http.IncomingHttpHeaders }
     res.end("Unknown local provider endpoint");
   });
 }
+async function freePort(): Promise<number> {
+  const probe = http.createServer();
+  const port = await listen(probe);
+  await close(probe);
+  return port;
+}
+/** Start a private OpenCode 2 service, away from any real one on this machine. */
+async function startService(bin: string, env: NodeJS.ProcessEnv, cwd: string) {
+  const opencode = (...args: string[]) =>
+    execute(path.join(bin, "opencode"), ["service", ...args], { env, cwd, timeout: 30_000 });
+  await opencode("set", "port", String(await freePort()));
+  await opencode("start");
+  return () => opencode("stop");
+}
+async function writeOpenCodeModels(home: string, choice: Route): Promise<void> {
+  // The custom route carries its own model in the printed command.
+  if (choice.provider === "custom") return;
+  // Own the fake model metadata so a live provider catalogue cannot retire it.
+  const modelId = "logger-test-model";
+  const model = `${choice.provider}/${modelId}`;
+  const config = {
+    model,
+    small_model: model,
+    provider: {
+      [choice.provider]: {
+        models: {
+          [modelId]: { name: "Local test model", limit: { context: 32000, output: 1024 } },
+        },
+      },
+    },
+  };
+  const dest = path.join(home, ".config/opencode/opencode.json");
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  await fs.writeFile(dest, JSON.stringify(config));
+}
+/** Pi only needs a well-formed token to send ChatGPT subscription requests. */
+async function writeChatGptLogin(home: string): Promise<void> {
+  const claims = { "https://api.openai.com/auth": { chatgpt_account_id: "test-account" } };
+  const access = `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.e30`;
+  const login = { type: "oauth", access, refresh: key, expires: Date.now() + 86_400_000 };
+  const dest = path.join(home, ".pi/agent/auth.json");
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  await fs.writeFile(dest, JSON.stringify({ "openai-codex": login }));
+}
+function piModel(choice: Route): string[] {
+  // The custom command already selects its model.
+  if (choice.provider === "custom") return [];
+  if (choice.provider === "codex") return ["--model", "openai-codex/gpt-6.2-sol"];
+  const model = choice.provider === "openai" ? "gpt-4o" : "claude-sonnet-4-5";
+  return ["--provider", choice.provider, "--model", model];
+}
 async function run(choice: Route): Promise<void> {
   const agent = choice.agent as keyof typeof tools;
   const bin = choice.v2 ? await installOpenCode2() : await install(agent);
@@ -306,10 +376,8 @@ async function run(choice: Route): Promise<void> {
   const seen: Array<{ url: string; headers: http.IncomingHttpHeaders }> = [];
   const upstream = provider(seen);
   const upstreamPort = await listen(upstream);
-  const probe = http.createServer();
-  const port = await listen(probe);
-  await close(probe);
-  const target = resolveTarget(choice, port);
+  const port = await freePort();
+  const target = resolveTarget(choice, port, { openCodeMajor: choice.v2 ? 2 : 1 });
   const captures: string[] = [];
   const review = new ReviewSession(path.join(scratch, "captures"), target.name, (error) => {
     throw error;
@@ -325,12 +393,8 @@ async function run(choice: Route): Promise<void> {
   });
   await new Promise<void>((resolve) => gateway.server.listen(port, "127.0.0.1", resolve));
   let success = false;
+  let stopService: (() => Promise<unknown>) | undefined;
   try {
-    for (const file of target.files) {
-      const dest = path.join(home, file.path.slice(2));
-      await fs.mkdir(path.dirname(dest), { recursive: true });
-      await fs.writeFile(dest, file.content);
-    }
     if (agent === "codex") {
       await fs.mkdir(path.join(home, ".codex"), { recursive: true });
       await fs.writeFile(
@@ -338,19 +402,8 @@ async function run(choice: Route): Promise<void> {
         JSON.stringify({ OPENAI_API_KEY: key }),
       );
     }
-    if (agent === "opencode") {
-      const dest = path.join(home, ".config/opencode/opencode.json");
-      const config = JSON.parse(await fs.readFile(dest, "utf8"));
-      // Own the fake model metadata so a live provider catalogue cannot retire it.
-      const modelId = "logger-test-model";
-      const model = `${choice.provider}/${modelId}`;
-      config.model = model;
-      config.small_model = model;
-      config.provider[choice.provider].models = {
-        [modelId]: { name: "Local test model", limit: { context: 32000, output: 1024 } },
-      };
-      await fs.writeFile(dest, JSON.stringify(config));
-    }
+    if (agent === "pi" && choice.provider === "codex") await writeChatGptLogin(home);
+    if (agent === "opencode") await writeOpenCodeModels(home, choice);
     const prompt = "Reply with a greeting.";
     const args =
       agent === "codex"
@@ -362,16 +415,11 @@ async function run(choice: Route): Promise<void> {
               // The accepted spelling differs between 1.x and 2.x.
               choice.v2 ? "debug" : "DEBUG",
               "run",
-              // 2.x otherwise leaves a background service running after the test.
-              ...(choice.v2 ? ["--standalone"] : []),
               prompt,
             ]
           : agent === "pi"
             ? [
-                "--provider",
-                choice.provider,
-                "--model",
-                choice.provider === "openai" ? "gpt-4o" : "claude-sonnet-4-5",
+                ...piModel(choice),
                 "--no-extensions",
                 "--no-skills",
                 "--no-prompt-templates",
@@ -380,28 +428,32 @@ async function run(choice: Route): Promise<void> {
                 prompt,
               ]
             : ["-p", prompt];
+    const env = {
+      PATH: bin + path.delimiter + process.env.PATH,
+      HOME: home,
+      CODEX_HOME: path.join(home, ".codex"),
+      PI_CODING_AGENT_DIR: path.join(home, ".pi/agent"),
+      XDG_CONFIG_HOME: path.join(home, ".config"),
+      XDG_DATA_HOME: path.join(home, ".local/share"),
+      XDG_CACHE_HOME: path.join(home, ".cache"),
+      XDG_STATE_HOME: path.join(home, ".local/state"),
+      ANTHROPIC_API_KEY: key,
+      OPENAI_API_KEY: key,
+      TERM: "dumb",
+      NO_COLOR: "1",
+      OPENCODE_DISABLE_MODELS_FETCH: "1",
+      DISABLE_TELEMETRY: "1",
+      DISABLE_AUTOUPDATER: "1",
+      DISABLE_ERROR_REPORTING: "1",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    };
+    // A service that is already running never sees the printed variable, so the
+    // command has to work around it.
+    if (choice.v2) stopService = await startService(bin, env, scratch);
     const child = spawn("bash", ["-c", `${target.command} ${args.map(shellArgument).join(" ")}`], {
       cwd: scratch,
       detached: true,
-      env: {
-        PATH: bin + path.delimiter + process.env.PATH,
-        HOME: home,
-        CODEX_HOME: path.join(home, ".codex"),
-        PI_CODING_AGENT_DIR: path.join(home, ".pi/agent"),
-        XDG_CONFIG_HOME: path.join(home, ".config"),
-        XDG_DATA_HOME: path.join(home, ".local/share"),
-        XDG_CACHE_HOME: path.join(home, ".cache"),
-        XDG_STATE_HOME: path.join(home, ".local/state"),
-        ANTHROPIC_API_KEY: key,
-        OPENAI_API_KEY: key,
-        TERM: "dumb",
-        NO_COLOR: "1",
-        OPENCODE_DISABLE_MODELS_FETCH: "1",
-        DISABLE_TELEMETRY: "1",
-        DISABLE_AUTOUPDATER: "1",
-        DISABLE_ERROR_REPORTING: "1",
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      },
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
@@ -433,8 +485,13 @@ async function run(choice: Route): Promise<void> {
     assert(content.includes(reply));
     assert(content.includes(prompt));
     assert(!content.includes(key));
-    assert(content.includes("[REDACTED]"));
-    assert(seen.some((request) => JSON.stringify(request.headers).includes(key)));
+    // OpenCode's temporary provider for custom endpoints sends no credential.
+    if (!(agent === "opencode" && choice.provider === "custom")) {
+      assert(content.includes("[REDACTED]"));
+      // The ChatGPT route authenticates with its login token instead of the key.
+      const credential = choice.provider === "codex" ? "bearer e30." : key.toLowerCase();
+      assert(seen.some((r) => JSON.stringify(r.headers).toLowerCase().includes(credential)));
+    }
     // The review index must read this agent's real payloads: the prompt appears
     // as a message, the reply in the table, and no credential anywhere.
     await review.flush();
@@ -445,6 +502,7 @@ async function run(choice: Route): Promise<void> {
     console.log(`PASS ${name(choice)}: real CLI, routing, auth, streaming and capture`);
     success = true;
   } finally {
+    await stopService?.();
     await gateway.close();
     await close(upstream);
     if (success)
@@ -453,7 +511,8 @@ async function run(choice: Route): Promise<void> {
   }
 }
 function name(route: Route): string {
-  return `${route.agent}${route.v2 ? "-v2" : ""}/${route.provider}`;
+  const renderer = route.provider === "custom" ? `-${route.customRenderer}` : "";
+  return `${route.agent}${route.v2 ? "-v2" : ""}/${route.provider}${renderer}`;
 }
 const filters = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 const selected = routes.filter(
