@@ -303,3 +303,57 @@ it("shows only the beginning of a body that expands past the limit", async () =>
     },
   });
 });
+
+it("forwards request and response trailers without holding back the stream", async () => {
+  scratch = await fs.mkdtemp(path.join(os.tmpdir(), "logger-trailers-"));
+  let finish!: () => void;
+  const finishSignal = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let requestTrailers: string[] = [];
+  const origin = await listen(
+    http.createServer(async (req, res) => {
+      for await (const _ of req) {
+        /* Trailers arrive after the body. */
+      }
+      requestTrailers = req.rawTrailers;
+      res.writeHead(200, { trailer: "X-Checksum" });
+      res.write("first");
+      await finishSignal;
+      res.write("second");
+      res.addTrailers([
+        ["X-Checksum", "abc"],
+        ["X-Repeated", "one"],
+        ["X-Repeated", "two"],
+      ]);
+      res.end();
+    }),
+  );
+  const gateway = await listen(
+    createGateway({
+      target: resolveTarget({ agent: "codex", provider: "openai" }, 8787),
+      directory: scratch,
+      override: new URL(origin),
+    }).server,
+  );
+  const request = http.request(`${gateway}/v1/other`, { method: "POST" });
+  request.write("body");
+  request.addTrailers([["X-Request-Checksum", "def"]]);
+  request.end();
+  const [response] = (await once(request, "response")) as [http.IncomingMessage];
+  const chunks = response[Symbol.asyncIterator]();
+  expect(String((await chunks.next()).value)).toBe("first");
+  finish();
+  let rest = "";
+  for (let next = await chunks.next(); !next.done; next = await chunks.next()) rest += next.value;
+  expect(rest).toBe("second");
+  expect(response.rawTrailers).toEqual([
+    "X-Checksum",
+    "abc",
+    "X-Repeated",
+    "one",
+    "X-Repeated",
+    "two",
+  ]);
+  expect(requestTrailers).toEqual(["X-Request-Checksum", "def"]);
+});

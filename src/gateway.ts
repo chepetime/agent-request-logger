@@ -86,19 +86,33 @@ const HOP_HEADERS = [
   "upgrade",
 ];
 
-// Works on the raw list: Node's parsed headers merge or drop repeated names.
-function transportHeaders(message: http.IncomingMessage, replaced: string[] = []): string[] {
+// Works on a raw header or trailer list: Node's parsed objects merge or drop
+// repeated names.
+function endToEnd(
+  message: http.IncomingMessage,
+  raw: string[],
+  replaced: string[] = [],
+): [string, string][] {
   // Connection may name additional headers that are valid only on this hop.
   const named = String(message.headers.connection ?? "")
     .split(",")
     .map((name) => name.trim().toLowerCase());
   const dropped = new Set([...HOP_HEADERS, ...named, ...replaced]);
-  const raw = message.rawHeaders;
-  const result: string[] = [];
+  const result: [string, string][] = [];
   for (let index = 0; index < raw.length; index += 2) {
-    if (!dropped.has(raw[index].toLowerCase())) result.push(raw[index], raw[index + 1]);
+    if (!dropped.has(raw[index].toLowerCase())) result.push([raw[index], raw[index + 1]]);
   }
   return result;
+}
+
+/**
+ * Forward the trailers, which Node has only once the body has ended. Call this
+ * before piping, so that it runs before the pipe ends the destination.
+ */
+function forwardTrailers(from: http.IncomingMessage, to: http.OutgoingMessage): void {
+  from.once("end", () => {
+    if (from.rawTrailers.length) to.addTrailers(endToEnd(from, from.rawTrailers));
+  });
 }
 
 export function requestPath(base: URL, incoming: string): string {
@@ -202,7 +216,7 @@ function forwardRequest(
   const requestId = randomUUID();
   const method = incoming.method ?? "GET";
   const url = requestPath(context.target.upstream, incoming.url ?? "/");
-  const headers = transportHeaders(incoming, ["host", "accept-encoding"]);
+  const headers = endToEnd(incoming, incoming.rawHeaders, ["host", "accept-encoding"]).flat();
   // Ask for plain SSE, but never change the request body's content encoding.
   headers.push("Host", context.upstream.host, "Accept-Encoding", "identity");
   // A body of unknown length needs its framing restated, or Node sends a GET,
@@ -229,7 +243,7 @@ function forwardRequest(
 
   function handleResponse(response: http.IncomingMessage): void {
     const responseBody = new BodyCopy(context.maxCaptureBytes);
-    outgoing.writeHead(response.statusCode ?? 502, transportHeaders(response));
+    outgoing.writeHead(response.statusCode ?? 502, endToEnd(response, response.rawHeaders).flat());
     response.on("data", (chunk) => responseBody.add(chunk));
     response.on("error", fail);
     const recordResponse = () => {
@@ -262,6 +276,7 @@ function forwardRequest(
     response.on("end", recordResponse);
     // Pipe streams immediately. Buffered copies are used only after completion
     // to write captures, so capture formatting cannot delay individual tokens.
+    forwardTrailers(response, outgoing);
     response.pipe(outgoing);
   }
 
@@ -302,5 +317,6 @@ function forwardRequest(
     context.open.delete(settled);
   });
   context.open.add(settled);
+  forwardTrailers(incoming, upstream);
   incoming.pipe(upstream);
 }

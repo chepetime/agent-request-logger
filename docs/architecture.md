@@ -70,7 +70,8 @@ flowchart TD
    uncompressed response (`accept-encoding: identity`), and pipes the body to
    the upstream. It never changes the request body or its encoding.
 5. The upstream response is piped to the agent immediately. In parallel, a
-   bounded copy of each body is kept for the capture.
+   bounded copy of each body is kept for the capture. Trailers of either body
+   are forwarded after it, without the hop-by-hop ones. They are not captured.
 6. When the response ends, or the client disconnects, the exchange is
    recorded once. Model requests (`/messages`, `/responses`,
    `/chat/completions`) are written to disk; other traffic is forwarded only.
@@ -87,8 +88,9 @@ These rules are covered by tests. Keep them when you change the code.
 
 - **Traffic is never changed or cut.** Capture limits, decoding failures, and
   disk errors affect only the capture, never the bytes the agent receives.
-  Repeated headers and chunked bodies are forwarded as sent. The logger sets
-  `Host` and `Accept-Encoding`, and drops headers that apply to one connection.
+  Repeated headers, chunked bodies, and trailers are forwarded as sent. The
+  logger sets `Host` and `Accept-Encoding`, and drops headers that apply to one
+  connection, including the `Trailer` announcement.
 - **Streaming is not held up by captures.** They are formatted and written on a
   worker thread, after the response ends.
 - **Captures are consistent.** Raw files are written first, then the `.md` file,

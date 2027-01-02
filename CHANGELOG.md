@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
 - A small compressed body can no longer exhaust memory when it is decompressed
   for display. The `.md` and `.json` files show at most 64 MiB of it and say
   that it was cut off (`files.*.displayTruncated`). The raw files are unchanged.
+- Request and response trailers are forwarded instead of dropped.
 
 ## [0.4.1] - 2027-01-02
 
