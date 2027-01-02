@@ -1,9 +1,5 @@
 export type ErrorCode =
-  | "UPSTREAM_FAILED"
-  | "CAPTURE_FAILED"
-  | "LISTEN_FAILED"
-  | "PREFERENCES_FAILED"
-  | "SETUP_FAILED";
+  "UPSTREAM_FAILED" | "CAPTURE_FAILED" | "LISTEN_FAILED" | "PREFERENCES_FAILED" | "SETUP_FAILED";
 
 export class LoggerError extends Error {
   constructor(

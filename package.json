@@ -38,13 +38,13 @@
     "release:check": "node scripts/release-check.mjs"
   },
   "dependencies": {
-    "@clack/prompts": "^1.7.0"
+    "@clack/prompts": "^1.9.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
-    "@types/node": "^22",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   },
   "repository": {
@@ -55,7 +55,7 @@
   "bugs": {
     "url": "https://github.com/chepetime/agent-request-logger/issues"
   },
-  "packageManager": "pnpm@11.28.9",
+  "packageManager": "pnpm@12.31.0",
   "keywords": [
     "claude-code",
     "codex",

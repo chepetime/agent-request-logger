@@ -1,6 +1,7 @@
 /** Run real CLIs with isolated homes and dummy API keys against a local provider. */
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -18,16 +19,28 @@ const root = path.resolve(".cache/agents");
 const reply = "LOCAL-AGENT-LOGGER-TEST-REPLY";
 const key = "sk-local-test-no-account-required";
 const tools = {
-  "claude-code": ["@anthropic-ai/claude-code", "2.1.332", "claude"],
-  codex: ["@openai/codex", "0.172.0", "codex"],
+  "claude-code": ["@anthropic-ai/claude-code", "2.1.358", "claude"],
+  codex: ["@openai/codex", "0.180.0", "codex"],
   opencode: ["opencode-ai", "1.19.6", "opencode"],
-  pi: ["@mariozechner/pi-coding-agent", "0.73.1", "pi"],
+  pi: ["@earendil-works/pi-coding-agent", "1.12.0", "pi"],
 } as const;
-const routes: Choice[] = [
+// OpenCode 2.x ships release binaries; npm's opencode-ai package stays on 1.x.
+const openCode2 = {
+  pinned: "2.7.0",
+  releases: "https://github.com/anomalyco/opencode/releases",
+  assets: {
+    "darwin-arm64": "opencode-darwin-arm64.zip",
+    "linux-x64": "opencode-linux-x64.tar.gz",
+  } as Record<string, string>,
+};
+type Route = Choice & { v2?: boolean };
+const routes: Route[] = [
   { agent: "claude-code", provider: "anthropic" },
   { agent: "codex", provider: "openai" },
   { agent: "opencode", provider: "anthropic" },
   { agent: "opencode", provider: "openai" },
+  { agent: "opencode", provider: "anthropic", v2: true },
+  { agent: "opencode", provider: "openai", v2: true },
   { agent: "pi", provider: "anthropic" },
   { agent: "pi", provider: "openai" },
 ];
@@ -97,6 +110,43 @@ async function install(agent: keyof typeof tools): Promise<string> {
   ]);
   await fs.writeFile(path.join(prefix, ".installed-version"), `${pkg}@${version}`);
   return path.join(prefix, "node_modules", ".bin");
+}
+async function download(url: string): Promise<Buffer> {
+  const response = await fetch(url);
+  assert(response.ok, `${response.status} from ${url}`);
+  return Buffer.from(await response.arrayBuffer());
+}
+async function installOpenCode2(): Promise<string> {
+  let version = openCode2.pinned;
+  if (useLatest) {
+    const latest = await fetch(`${openCode2.releases}/latest`, { method: "HEAD" });
+    version = latest.url.split("/tag/v")[1];
+    assert(version?.startsWith("2."), `Unexpected latest OpenCode release: ${latest.url}`);
+    console.log(`Using OpenCode ${version} (pinned ${openCode2.pinned})`);
+  }
+  const bin = path.join(root, "opencode-v2", version);
+  try {
+    await fs.access(path.join(bin, "opencode"));
+    return bin;
+  } catch {
+    /* Downloaded below. */
+  }
+  const asset = openCode2.assets[`${process.platform}-${process.arch}`];
+  assert(asset, `No OpenCode 2 test binary for ${process.platform}-${process.arch}`);
+  const release = `${openCode2.releases}/download/v${version}`;
+  const archive = await download(`${release}/${asset}`);
+  const digest = createHash("sha256").update(archive).digest("hex");
+  const sums = (await download(`${release}/SHA256SUMS`)).toString();
+  assert(sums.includes(`${digest}  ${asset}`), `Checksum mismatch for ${asset}`);
+  // Unpack aside, then rename, so an interrupted run never leaves a partial install.
+  await fs.mkdir(path.dirname(bin), { recursive: true });
+  const staging = await fs.mkdtemp(`${bin}-`);
+  await fs.writeFile(path.join(staging, asset), archive);
+  const unpack = asset.endsWith(".zip") ? ["unzip", "-q"] : ["tar", "-xzf"];
+  await execute(unpack[0], [unpack[1], asset], { cwd: staging });
+  await fs.rm(path.join(staging, asset));
+  await fs.rename(staging, bin);
+  return bin;
 }
 function provider(seen: Array<{ url: string; headers: http.IncomingHttpHeaders }>): http.Server {
   return http.createServer(async (req, res) => {
@@ -247,9 +297,9 @@ function provider(seen: Array<{ url: string; headers: http.IncomingHttpHeaders }
     res.end("Unknown local provider endpoint");
   });
 }
-async function run(choice: Choice): Promise<void> {
+async function run(choice: Route): Promise<void> {
   const agent = choice.agent as keyof typeof tools;
-  const bin = await install(agent);
+  const bin = choice.v2 ? await installOpenCode2() : await install(agent);
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "logger-real-agent-"));
   const home = path.join(scratch, "home");
   await fs.mkdir(home);
@@ -306,7 +356,16 @@ async function run(choice: Choice): Promise<void> {
       agent === "codex"
         ? ["exec", "--skip-git-repo-check", prompt]
         : agent === "opencode"
-          ? ["--print-logs", "--log-level", "DEBUG", "run", prompt]
+          ? [
+              "--print-logs",
+              "--log-level",
+              // The accepted spelling differs between 1.x and 2.x.
+              choice.v2 ? "debug" : "DEBUG",
+              "run",
+              // 2.x otherwise leaves a background service running after the test.
+              ...(choice.v2 ? ["--standalone"] : []),
+              prompt,
+            ]
           : agent === "pi"
             ? [
                 "--provider",
@@ -383,7 +442,7 @@ async function run(choice: Choice): Promise<void> {
     assert(index.includes(prompt), index);
     assert(index.includes(reply), index);
     assert(!index.includes(key));
-    console.log(`PASS ${agent}/${choice.provider}: real CLI, routing, auth, streaming and capture`);
+    console.log(`PASS ${name(choice)}: real CLI, routing, auth, streaming and capture`);
     success = true;
   } finally {
     await gateway.close();
@@ -393,11 +452,12 @@ async function run(choice: Choice): Promise<void> {
     else console.error(`Failure artifacts: ${scratch}`);
   }
 }
+function name(route: Route): string {
+  return `${route.agent}${route.v2 ? "-v2" : ""}/${route.provider}`;
+}
 const filters = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 const selected = routes.filter(
-  (route) =>
-    !filters.length ||
-    filters.some((filter) => `${route.agent}/${route.provider}`.startsWith(filter)),
+  (route) => !filters.length || filters.some((filter) => name(route).startsWith(filter)),
 );
 assert(selected.length, "No matching agent route");
 for (const choice of selected) await run(choice);
