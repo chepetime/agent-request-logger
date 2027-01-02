@@ -17,6 +17,11 @@ route also prints SSE transport settings for `~/.pi/agent/settings.json`.
 OpenCode's OpenAI route expects an API key; its ChatGPT subscription route
 is not covered.
 
+OpenCode 2.x ignores `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`. Merge the
+printed provider options into `~/.config/opencode/opencode.json`, otherwise its
+requests go straight to the provider and nothing is captured. Start it with
+`opencode --standalone` so an already running background service is not used.
+
 ## Custom providers
 
 Every agent offers **Custom base URL**. Enter an HTTP or HTTPS address,

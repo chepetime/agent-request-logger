@@ -8,7 +8,7 @@ Development uses the Node version in `.nvmrc` and the pnpm version pinned in
 ```sh
 nvm install
 nvm use
-npm i -g pnpm@11.28.9
+npm i -g pnpm@12.31.0
 pnpm install --frozen-lockfile
 pnpm build
 pnpm start

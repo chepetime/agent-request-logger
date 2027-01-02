@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Setup is now verified against Claude Code 2.1.358, Codex 0.180.0, OpenCode
+  1.19.6 and 2.7.0, and Pi 1.12.0 (`@earendil-works/pi-coding-agent`).
+- The [agent setup guide](docs/agents.md) explains that OpenCode 2.x needs the
+  printed provider options in its config file.
+
 ## [0.3.0] - 2026-12-27
 
 ### Added

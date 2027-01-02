@@ -19,9 +19,7 @@ export interface StartOptions {
 }
 
 export type Command =
-  | { kind: "help" }
-  | { kind: "version" }
-  | { kind: "start"; options: StartOptions };
+  { kind: "help" } | { kind: "version" } | { kind: "start"; options: StartOptions };
 
 export const HELP = `Usage: agent-request-logger [options]
 

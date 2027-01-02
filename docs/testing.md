@@ -49,9 +49,10 @@ so development tooling does not become a consumer requirement.
   `--no-review`.
 - **Package E2E:** a packed tarball installs and logs traffic from an unrelated
   working directory, verifying that captures default to that directory.
-- **Compatibility:** six pinned API-key routes prove that external agents
+- **Compatibility:** eight pinned API-key routes prove that external agents
   honor their generated configuration, and that the review file reads their
-  real payloads. Live providers, subscriptions, and
+  real payloads. OpenCode is covered on 1.x (npm) and 2.x (checksummed release
+  binaries, configured through its config file). Live providers, subscriptions, and
   Copilot login remain manual checks.
 
 ## Adding a test
