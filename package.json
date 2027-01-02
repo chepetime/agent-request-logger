@@ -37,7 +37,9 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e",
-    "release:check": "node scripts/release-check.mjs"
+    "release:check": "node scripts/release-check.mjs",
+    "release:prepare": "node scripts/release-prepare.mjs",
+    "ci:wait": "sh scripts/ci-wait.sh"
   },
   "dependencies": {
     "@clack/prompts": "^1.9.1"

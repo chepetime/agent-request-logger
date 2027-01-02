@@ -7,10 +7,10 @@ The public npm package is `agent-request-logger`. Its source is maintained at
 
 Use the Node version in `.nvmrc` and the pnpm version in `package.json`.
 
-1. Update `package.json` to the intended version.
-2. In [CHANGELOG.md](../CHANGELOG.md), move the `[Unreleased]` entries into a
-   new `## [x.y.z] - YYYY-MM-DD` section and update the compare links.
-3. Run:
+1. Run `pnpm release:prepare x.y.z`. It sets the version in `package.json`,
+   moves the `[Unreleased]` entries in [CHANGELOG.md](../CHANGELOG.md) into a
+   dated section, and updates the compare links.
+2. Run:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -22,7 +22,7 @@ pnpm pack --dry-run
 
 Review the packed contents: built JavaScript, the executable, README, MIT
 license, and agent guide. Commit and push the version change to `main`.
-Once CI passes, create and push the matching tag, for example:
+`pnpm ci:wait` waits for it. Once CI passes, create and push the matching tag, for example:
 
 ```sh
 git tag -a v0.2.0 -m "Release v0.2.0"
@@ -81,6 +81,9 @@ workflow file name and environment. Then rerun the workflow; an existing
 version is skipped.
 
 ## Verify the published CLI
+
+npm can take a few minutes to list a new version. If the publish job printed
+`+ agent-request-logger@VERSION`, wait and retry.
 
 From an unrelated directory, run:
 
