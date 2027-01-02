@@ -18,6 +18,12 @@ Those tests do not need to repeat every lower-level assertion.
 The package smoke check packs with pnpm and installs the tarball with npm,
 so development tooling does not become a consumer requirement.
 
+`pnpm bench` measures forwarding over loopback: direct, through a bare TCP
+relay, and through the logger. It reports the delay of streamed chunks, and the
+throughput and proxy CPU time of large bodies. It takes about a minute and is
+not part of CI. Compare the logger with the relay from the same run; absolute
+numbers depend on the machine and its load.
+
 ## Existing coverage
 
 - **Targets:** provider selection, subscription URL differences, custom model

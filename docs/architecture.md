@@ -115,7 +115,9 @@ These rules are covered by tests. Keep them when you change the code.
   the latest earlier request whose message hashes are a prefix of its own.
   Prompt-caching markers are ignored in hashes because they move every turn.
 - **Retries cannot flood the disk.** Captures with the same method, URL,
-  status, and request body are limited to 20 in a two-second window. Every response is still forwarded.
+  status, and request body are limited to 20 in a two-second window. Every
+  response is still forwarded. Bodies are compared by length and CRC-32, which
+  costs a tenth of a cryptographic hash on the forwarding thread.
 
 ## Design decisions
 

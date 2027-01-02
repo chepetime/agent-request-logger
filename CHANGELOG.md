@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format follows
   that it was cut off (`files.*.displayTruncated`). The raw files are unchanged.
 - Request and response trailers are forwarded instead of dropped.
 
+### Changed
+
+- Large request bodies are forwarded about twice as fast. Retry detection uses
+  CRC-32 instead of SHA-1.
+
 ## [0.4.1] - 2027-01-02
 
 ### Fixed

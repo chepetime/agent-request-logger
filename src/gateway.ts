@@ -1,7 +1,8 @@
-import { createHash, type Hash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { performance } from "node:perf_hooks";
+import { crc32 } from "node:zlib";
 import { type Exchange, saveExchange } from "./capture.js";
 import { formatError, LoggerError } from "./errors.js";
 import { DEFAULT_MAX_CAPTURE_BYTES } from "./response-decoder.js";
@@ -39,7 +40,7 @@ interface ForwardingContext {
   maxCaptureBytes: number;
   /** Exchanges whose client response has not closed yet. */
   open: Set<Promise<void>>;
-  record: (exchange: Exchange, requestDigest: string) => void;
+  record: (exchange: Exchange, requestFingerprint: string) => void;
   report: (error: Error) => void;
 }
 
@@ -47,14 +48,21 @@ interface ForwardingContext {
 class BodyCopy {
   private readonly chunks: Buffer[] = [];
   private size = 0;
+  private length = 0;
+  private crc = 0;
   truncated = false;
   constructor(
     private readonly limit: number,
-    /** Hashes every byte, including those past the limit, as it passes. */
-    private readonly hash?: Hash,
+    /** Checksum every byte, including those past the limit, as it passes. */
+    private readonly checksummed = false,
   ) {}
   add(chunk: Buffer | string): void {
-    this.hash?.update(chunk);
+    if (this.checksummed) {
+      // Not a cryptographic hash: this only tells retries from other requests,
+      // and SHA-1 took over a third of the forwarding time of a large upload.
+      this.crc = crc32(chunk, this.crc);
+      this.length += chunk.length;
+    }
     if (this.truncated) return;
     const bytes = Buffer.from(chunk);
     const room = this.limit - this.size;
@@ -67,8 +75,9 @@ class BodyCopy {
     this.chunks.push(bytes);
     this.size += bytes.length;
   }
-  digest(): string {
-    return this.hash?.digest("base64") ?? "";
+  /** Identifies the whole body, as far as telling retries apart needs. */
+  fingerprint(): string {
+    return `${this.length}:${this.crc}`;
   }
   bytes(): Buffer {
     return Buffer.concat(this.chunks);
@@ -138,11 +147,11 @@ function createRecorder(
   const captureLimit = 20;
   const save = options.save ?? ((exchange) => saveExchange(options.directory, exchange));
 
-  return (exchange, requestDigest) => {
+  return (exchange, requestFingerprint) => {
     if (!isModelRequest(exchange)) return;
     const now = Date.now();
     // The body is part of the identity: parallel agents share a URL and status.
-    const signature = `${exchange.method} ${exchange.url} ${exchange.status} ${requestDigest}`;
+    const signature = `${exchange.method} ${exchange.url} ${exchange.status} ${requestFingerprint}`;
     const times = (recent.get(signature) ?? []).filter((time) => now - time < windowMs);
     times.push(now);
     recent.set(signature, times.slice(-(captureLimit + 1)));
@@ -223,7 +232,7 @@ function forwardRequest(
   // DELETE, or OPTIONS body unframed.
   if (incoming.headers["transfer-encoding"]) headers.push("Transfer-Encoding", "chunked");
 
-  const requestBody = new BodyCopy(context.maxCaptureBytes, createHash("sha1"));
+  const requestBody = new BodyCopy(context.maxCaptureBytes, true);
   const send = context.upstream.protocol === "https:" ? https.request : http.request;
   let failed = false;
   let responseComplete = false;
@@ -269,7 +278,7 @@ function forwardRequest(
           elapsedMs: Math.round(performance.now() - started),
           responseIncomplete: clientClosed,
         },
-        requestBody.digest(),
+        requestBody.fingerprint(),
       );
     };
     savePartialResponse = recordResponse;
