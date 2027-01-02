@@ -446,6 +446,11 @@ async function run(choice: Route): Promise<void> {
       DISABLE_AUTOUPDATER: "1",
       DISABLE_ERROR_REPORTING: "1",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      // A routing bug must fail the test rather than reach a real provider, so
+      // everything but loopback goes to a proxy that is not there.
+      HTTPS_PROXY: "http://127.0.0.1:1",
+      HTTP_PROXY: "http://127.0.0.1:1",
+      NO_PROXY: "127.0.0.1,localhost",
     };
     // A service that is already running never sees the printed variable, so the
     // command has to work around it.

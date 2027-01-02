@@ -18,6 +18,9 @@ Installing pnpm is a one-time setup. If it is already available, confirm
 `pnpm --version` matches `packageManager` in `package.json`. Do not generate
 an npm lockfile; dependency changes belong in `pnpm-lock.yaml`.
 
+With mise, run commands with both pinned versions, for example
+`mise x node@$(cat .nvmrc) pnpm@12.31.0 -- pnpm check`.
+
 `pnpm dev` builds and starts the logger. Pass CLI options with
 `pnpm start --port 9000`.
 

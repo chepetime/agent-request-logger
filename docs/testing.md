@@ -81,6 +81,14 @@ PI_CODING_AGENT_DIR, and private XDG directories. Pi discovery of extensions,
 skills, prompt templates, and themes is disabled. Never run a real agent with
 the user's configuration, even for a diagnostic `--help` command.
 
+Real-agent processes also get `HTTPS_PROXY` and `HTTP_PROXY` pointing at a
+closed port, with loopback excluded, so a routing bug fails the test instead of
+reaching a real provider.
+
+OpenCode 2.x: set a free port (`opencode service set port N`) before starting a
+test service, because a real service may hold the default. Check `service status`
+before trusting a result.
+
 Compatibility failures keep their temporary artifacts for diagnosis and fail
 the run rather than silently skipping a route. They are optional during normal
 development and available through a manual GitHub workflow.
