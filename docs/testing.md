@@ -89,6 +89,20 @@ OpenCode 2.x: set a free port (`opencode service set port N`) before starting a
 test service, because a real service may hold the default. Check `service status`
 before trusting a result.
 
+With `OPENCODE_DISABLE_MODELS_FETCH=1`, define a test model under
+`provider.<id>.models`, or OpenCode sends no request.
+
+## Try an agent by hand
+
+`pnpm probe` runs one installed agent in a temporary home, with outside traffic
+refused, and lists the requests it made. It stops the agent after 20 seconds.
+`{url}` stands for a local endpoint:
+
+```sh
+pnpm probe 'OPENCODE_CONFIG_CONTENT={"provider":{"openai":{"options":{"baseURL":"{url}/v1"}}}}' \
+  opencode-v2 -- --standalone run --model openai/probe hi
+```
+
 Compatibility failures keep their temporary artifacts for diagnosis and fail
 the run rather than silently skipping a route. They are optional during normal
 development and available through a manual GitHub workflow.
